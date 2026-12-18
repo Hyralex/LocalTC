@@ -197,6 +197,35 @@ def test_disregard_on_its_own_is_roger():
     assert reply.instruction_id == "common.roger"
 
 
+def test_a_lower_cruise_clearance_survives_the_next_climb_check_and_handoff():
+    center = Facility("center", "Manila Control", 133.475)
+    engine = AtcEngine(EngineConfig(callsign="KR2601", cruise_ft=43000, center_name=center.station,
+                                    center_mhz=center.mhz, seed=3))
+    here = own(0.0, lat=13.5, lon=120.0, on_ground=False, alt_msl_ft=43000, alt_indicated_ft=43000, alt_agl_ft=43000,
+               ias_kt=250, gs_kt=420, com1_mhz=center.mhz)
+    engine.handle(here)
+    engine.facilities = [center]
+    engine._sector = center
+    engine.state.phase = "CRUISE"
+    engine.state.assignments.altitude_ft = 43000
+    engine.state.comms.tuned = center
+    engine._checked_in.add(center.station)
+
+    [reply] = _say(engine, here, 10, "KR2601 request flight level 330")
+    assert reply.instruction_id == "common.descend" and "FL330" in reply.text
+    _say(engine, here, 20, "Descend to flight level 330, KR2601")
+    assert engine.state.pending is None
+    for tick in range(26, 60):
+        out = engine.handle(msgspec.structs.replace(here, t=float(tick)))
+        assert not any(isinstance(item, AtcTransmission) and item.instruction_id == "common.climb" for item in out)
+    assert engine.state.assignments.altitude_ft == 33000
+
+    next_center = Facility("center", "Next Center", 135.8)
+    engine._checkin_answer(60, next_center, here)
+    [instruction] = engine._scheduled
+    assert instruction.instruction_id == "center.checkin_descend" and instruction.slots["altitude"] == 33000
+
+
 def test_a_request_taken_back_takes_the_altitude_back():
     """ "Actually, we'd like to maintain that altitude, disregard the request for the descent": ATC carried on with the
     descent it had given, and told the flight to read it back three times."""
@@ -206,11 +235,13 @@ def test_a_request_taken_back_takes_the_altitude_back():
     engine._granted = (100.0, 36000, 36000)
     engine.state.pending = PendingReadback("common.descend", "center", {"altitude": 34000}, ("altitude",), issued_t=100.0)
     engine.state.assignments.altitude_ft = 34000
+    engine.state.flight.cruise_ft = engine.state.assignments.cruise_ft = engine.tracker.detector.cruise_ft = 34000
     words = {"actually", "sorry", "we'd", "like", "to", "maintain", "that", "altitude", "disregard", "request", "for",
              "the", "descent"}
     engine._cancel_request("Actually, sorry, we'd like to maintain that altitude. Disregard request for the descent.",
                            words, center, 130.0)
     assert engine.state.pending is None and engine.state.assignments.altitude_ft == 36000
+    assert engine.state.flight.cruise_ft == engine.state.assignments.cruise_ft == engine.tracker.detector.cruise_ft == 36000
     assert [(s.instruction_id, s.slots["altitude"]) for s in engine._scheduled] == [("common.maintain", 36000)]
 
 

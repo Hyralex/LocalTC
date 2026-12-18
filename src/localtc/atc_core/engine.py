@@ -5624,6 +5624,7 @@ class AtcEngine(VfrMixin, DiversionMixin, ConditionsMixin, HoldsMixin, RoutingMi
             if cruise:
                 st.flight.cruise_ft = cruise
                 self._assign(cruise_ft=cruise)
+                self.tracker.detector.cruise_ft = cruise
             topic = question_topic(text)
             note = self._answer_message(topic) if topic is not None else None
             self._schedule(t, "common.maintain", {"altitude": before}, facility, note=note,
@@ -8057,19 +8058,21 @@ class AtcEngine(VfrMixin, DiversionMixin, ConditionsMixin, HoldsMixin, RoutingMi
             # clearance itself, not 2,000 ft lower.
             self._clear_descent(t, own, facility, plan)
             return
-        if abs(wanted - own.alt_indicated_ft) < 200:  # "request to maintain 1,500" at 1,500
-            self._schedule(t, "common.maintain", {"altitude": wanted}, facility, on_issue=lambda: self._assign(altitude_ft=wanted))
-            return
-
         cruise = st.assignments.cruise_ft or st.flight.cruise_ft
 
         def approve() -> None:
             self._assign(altitude_ft=wanted)
-            # A new cruise only when it's above the filed one ("request FL370"): a step on the way up isn't one.
-            if st.phase in (P.DEPARTURE, P.CRUISE) and climbing and (not cruise or wanted > cruise):
+            # A lower enroute clearance replaces the old cruise target. A climb toward it is still a step.
+            raising_cruise = climbing and (not cruise or wanted > cruise)
+            lowering_cruise = cruise is not None and wanted < min(assigned, cruise) and "descend" not in st.flags
+            if st.phase in (P.DEPARTURE, P.CRUISE) and (raising_cruise or lowering_cruise):
                 st.flight.cruise_ft = wanted
                 self._assign(cruise_ft=wanted)
                 self.tracker.detector.cruise_ft = wanted  # cruise is wherever the pilot now levels off
+
+        if abs(wanted - own.alt_indicated_ft) < 200:  # "request to maintain 1,500" at 1,500
+            self._schedule(t, "common.maintain", {"altitude": wanted}, facility, on_issue=approve)
+            return
 
         self._granted = (t, assigned, cruise)  # what it had before: "disregard the request" goes back to it
         self._schedule(t, "common.climb" if climbing else "common.descend", {"altitude": wanted}, facility, on_issue=approve)
