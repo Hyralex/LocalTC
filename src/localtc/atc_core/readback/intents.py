@@ -682,7 +682,8 @@ COMPATIBLE = [
 ]
 
 
-def resolve(matches: list[IntentMatch], role: str | None = None, phase: str | None = None) -> tuple[IntentMatch | None, bool]:
+def resolve(matches: list[IntentMatch], role: str | None = None, phase: str | None = None, *,
+            tower_pushback: bool = False) -> tuple[IntentMatch | None, bool]:
     """Pick the intent; returns (match, ambiguous). Two calls that don't go together are settled by the one that
     makes sense to this controller (``role``) now (``phase``): "ready, runway 27" to the tower is the departure."""
     if not matches:
@@ -694,7 +695,8 @@ def resolve(matches: list[IntentMatch], role: str | None = None, phase: str | No
     # and "request flight following ..., flight level 70" isn't asking for 7,000.)
     riding = any(m.values.get("flight_following") or m.values.get("class_b") for m in matches)
     for found in (matches, [m for m in matches if (role is not None or phase is not None) and not riding
-                            if is_expected(m.intent, role, phase) and m.intent not in ("acknowledge", "pleasantry")]):
+                            if is_expected(m.intent, role, phase, tower_pushback=tower_pushback)
+                            and m.intent not in ("acknowledge", "pleasantry")]):
         intents = {m.intent for m in found}
         if found and (len(intents) == 1 or any(intents <= group for group in COMPATIBLE)):
             return next((m for m in found if m.intent == "request_taxi_parking"), found[0]), False
@@ -740,7 +742,8 @@ NOT_ASKED = (("negative",), ("unable",), ("disregard",), ("cancel",), ("no",), (
              ("good", "day"), ("approved",), ("expect",))
 
 
-def by_keyword(tokens: list[Token], role: str | None, phase: str | None) -> IntentMatch | None:
+def by_keyword(tokens: list[Token], role: str | None, phase: str | None, *,
+               tower_pushback: bool = False) -> IntentMatch | None:
     """What a call no phrase matched asks for, by its telling word, when there's only one thing it can be here. None
     without a controller and a phase to go by, or with a word that turns it down ("negative", "disregard")."""
     if role is None or phase is None or _has_any(tokens, *NOT_ASKED, *HEDGED):
@@ -753,7 +756,8 @@ def by_keyword(tokens: list[Token], role: str | None, phase: str | None) -> Inte
     if sum(t.kind == "word" for t in tokens) > SHORT_CALL and not _has_any(tokens, ("request",)) and not ifr_call:
         return None
     found = [(intent, values) for words, intent, values in KEYWORDS
-             if _has_any(tokens, *words) and is_expected(intent, role, phase) and intent not in ALWAYS]
+             if _has_any(tokens, *words) and intent not in ALWAYS
+             and is_expected(intent, role, phase, tower_pushback=tower_pushback)]
     if not found and _has_any(tokens, ("ready",)) and (ready := _ready_for(role, phase)) is not None:
         found = [(ready, {})]
     intents = {intent for intent, _ in found}
@@ -778,21 +782,22 @@ def by_keyword(tokens: list[Token], role: str | None, phase: str | None) -> Inte
 LOOSE_READINGS = {"checkin", "traffic_report", "acknowledge", "pleasantry", "position_report", "need_time"}
 
 
-def requested(tokens: list[Token], role: str | None = None, phase: str | None = None) -> tuple[IntentMatch | None, bool]:
+def requested(tokens: list[Token], role: str | None = None, phase: str | None = None, *,
+              tower_pushback: bool = False) -> tuple[IntentMatch | None, bool]:
     """What the call asks for or reports, and whether that's unsure (``resolve``). The words as said first; then put
     plainly (``paraphrase.plainly``: "can I get push" is "request pushback"); then, to this controller now, its one
     telling word (``by_keyword``: "delta 123, ready" to the tower is ready for departure)."""
-    chosen, ambiguous = resolve(match_intents(tokens), role, phase)
+    chosen, ambiguous = resolve(match_intents(tokens), role, phase, tower_pushback=tower_pushback)
     if chosen is not None and chosen.intent.startswith("request_") and declined(tokens):
         return IntentMatch("acknowledge"), False
     if chosen is None or ambiguous or chosen.intent in LOOSE_READINGS:
         plain = plainly(tokens)
         if plain != tokens:
-            again, unsure = resolve(match_intents(plain), role, phase)
+            again, unsure = resolve(match_intents(plain), role, phase, tower_pushback=tower_pushback)
             if again is not None and not unsure and (chosen is None or ambiguous or again.intent not in LOOSE_READINGS):
                 chosen, ambiguous = again, False
         if chosen is None or ambiguous:
-            guessed = by_keyword(plain, role, phase)
+            guessed = by_keyword(plain, role, phase, tower_pushback=tower_pushback)
             if guessed is not None:
                 chosen, ambiguous = guessed, False
     if chosen is None and _call_up(tokens):

@@ -429,7 +429,8 @@ class SequenceMixin:
                 self.push_hold = None
             return False
         facility = st.comms.tuned
-        if facility is None or facility.controller not in ("ground", "clearance", "ramp"):
+        if facility is None or (facility.controller not in ("ground", "clearance", "ramp")
+                                and not self._tower_handles_pushback(facility)):
             return False
         t = own.t
         if held.reason == "traffic":

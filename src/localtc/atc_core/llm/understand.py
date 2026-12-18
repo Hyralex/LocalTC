@@ -283,7 +283,8 @@ def allowed_intents(context: InterpretContext | None) -> list[str]:
     (``readback.expected``), in the prompt's order."""
     if context is None:
         return list(INTENTS)
-    fitting = set(expected_intents(context.station_role or role_of(context.station), context.phase))
+    fitting = set(expected_intents(context.station_role or role_of(context.station), context.phase,
+                                   tower_pushback=context.tower_pushback))
     return [i for i in INTENTS if i in fitting]
 
 
@@ -593,10 +594,11 @@ class LlmInterpreter:
         reason = find_trigger(grammar, text, context.confidence, context=context)
         if not self.asks_model(grammar, text, pending, reason):
             return replace(self._grammar_only(grammar, text, pending, context, reason), grammar_read=reading(grammar))
+        expected = is_expected(grammar.intent, context.station_role or role_of(context.station), context.phase,
+                               tower_pushback=context.tower_pushback)
         # The grammar's reading counts when it makes sense here: a check-in heard on the ground isn't one.
         grammar_knows = grammar.kind != "unknown" and not grammar.needs_fallback and (
-            grammar.kind == "readback" or is_expected(grammar.intent, context.station_role or role_of(context.station),
-                                                      context.phase))
+            grammar.kind == "readback" or expected)
         # With a reading of its own, the grammar's is the answer when the model's first one contradicts the words: no
         # second try. Told it was wrong, the model fell back on "other" ("request clearance to Rome as filed" read as a
         # class B request, then "unable"), and the second try was as long again on a busy PC.
@@ -604,7 +606,7 @@ class LlmInterpreter:
         # A guess that it's a request ATC can't do ("other": "unable") loses to any request the grammar made out that fits
         # here, sure of it or not ("tail left, actually, can we get a tail right?": the pushback, tail right).
         grammar_guess = grammar.kind == "request" and bool(grammar.intent) and grammar.intent not in (EMERGENCY, "acknowledge") \
-            and is_expected(grammar.intent, context.station_role or role_of(context.station), context.phase)
+            and expected
         fallback = ""
         # The model's request taken for a question only because its intent didn't fit the words ("are we clear to land?"
         # as a class B request): a routine call the grammar is sure of is what it was.
@@ -613,6 +615,10 @@ class LlmInterpreter:
         if converted:
             result = self._grammar_only(grammar, text, pending, context, reason)
             fallback = f"the model's reading ({answer.note}) gave way to the grammar's {grammar.intent}"
+        elif answer is not None and answer.intent == "other" and grammar_knows and grammar.kind == "request" \
+                and grammar.intent == "request_pushback" and context.tower_pushback:
+            result = self._grammar_only(grammar, text, pending, context, reason)
+            fallback = "the model's reading (other) gave way to the grammar's request_pushback"
         elif answer is not None and (answer.guessed or answer.corrected) and answer.intent == "other" and grammar_guess                 and not grammar_knows:
             result = replace(grammar, needs_fallback=False)  # the grammar's best reading, unsure as it is, not "unable"
             fallback = "model gave no usable reading; the grammar's reading used, though it wasn't sure"
