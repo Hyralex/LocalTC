@@ -7,8 +7,11 @@ All without a model: scripted answers, keyed by what the pilot said (``helpers.l
 import msgspec
 import pytest
 from helpers.llm import TIMEOUT, ScriptedBackend
+from test_engine import parked_engine, say as radio_call
 from test_llm import DP69, _takeoff_pending, atc, cyul_engine, say
+from test_traffic_sequencing import crossing_ahead
 
+from localtc.atc_core.facilities import Facility
 from localtc.atc_core.llm import LlmInterpreter
 from localtc.atc_core.llm.phrase import PhraseError, check_reply, check_reworded, spoken_as
 from localtc.atc_core.llm.understand import parse_answer
@@ -16,7 +19,7 @@ from localtc.atc_core.readback import GrammarInterpreter, InterpretContext
 from localtc.atc_core.readback.normalize import normalize
 from localtc.atc_core.values import Callsign
 from localtc.config import load_config
-from localtc.sim_api import AtcAlert, AtcDecision, AtcTransmission, LlmExchange, Transcript
+from localtc.sim_api import AtcAlert, AtcDecision, AtcTransmission, LlmExchange, TrafficSnapshot, Transcript
 
 MODES = ("off", "scripted", "semi", "mostly_llm", "llm")
 GROUND = InterpretContext(callsign=Callsign("DP69"), phase="PARKED", station="Montreal Ground", station_role="ground")
@@ -54,6 +57,55 @@ def test_each_mode_sends_the_calls_it_should_to_the_model(mode, routine, off_scr
 def test_a_correct_readback_never_goes_to_the_model(mode):
     """Even reading every call: a clearance read back word for word waited 7 s for the model to agree."""
     assert not asked(mode, "Runway 06L, cleared for takeoff, DP69", _takeoff_pending(), DP69)
+
+
+@pytest.mark.parametrize(("role", "other_station", "model_intent", "approved"), [
+    ("tower", None, "other", True),
+    ("tower", None, "request_pushback", True),
+    ("tower", "ground", "other", False),
+    ("tower", "clearance", "other", False),
+    ("ground", "tower", "request_pushback", True),
+    ("clearance", "tower", "request_pushback", True),
+])
+def test_pushback_at_a_tower_without_a_ground_service(role, other_station, model_intent, approved):
+    engine, own = parked_engine(com1=118.1)
+    station = Facility(role, f"Paine {role.title()}", 118.1, "KPAE")
+    engine.facilities = [station]
+    if other_station:
+        engine.facilities.append(Facility(other_station, f"Paine {other_station.title()}", 121.8, "KPAE"))
+    engine.state.comms.tuned = station
+    call = "N172LT, request pushback"
+    backend = ScriptedBackend({call: {"kind": "request", "intent": model_intent}}, {call: {"reply": "Unable."}})
+    engine.interpreter = LlmInterpreter(backend)
+
+    outputs = radio_call(engine, own, 10.0, call)
+    [reply] = [item for item in outputs if isinstance(item, AtcTransmission)]
+    assert reply.station == station.station
+    assert (reply.instruction_id in ("ground.pushback", "ground.pushback_straight")) is approved
+    assert ("pushback" in engine.state.clearances) is approved
+    assert ("request_pushback" in backend.requests[0].schema["properties"]["intent"]["enum"]) is approved
+
+
+def test_tower_releases_a_pushback_it_held_for_traffic():
+    engine, own = parked_engine(com1=118.1)
+    tower = Facility("tower", "Paine Tower", 118.1, "KPAE")
+    engine.facilities = [tower]
+    engine.state.comms.tuned = tower
+    own = msgspec.structs.replace(own, hdg_true=0)
+    engine.handle(msgspec.structs.replace(own, t=1.0))
+    traffic = crossing_ahead(own.lat - 0.0002, own.lon, 90.0)
+    engine.handle(TrafficSnapshot(t=2.0, targets=(traffic,)))
+
+    [hold] = [item for item in radio_call(engine, own, 10.0, "N172LT, request pushback")
+              if isinstance(item, AtcTransmission)]
+    assert hold.instruction_id == "ground.push_hold_traffic"
+    assert "pushback" not in engine.state.clearances
+
+    engine.handle(TrafficSnapshot(t=25.0, targets=()))
+    out = engine.handle(msgspec.structs.replace(own, t=26.0))
+    out += engine.handle(msgspec.structs.replace(own, t=30.0))
+    [release] = [item for item in out if isinstance(item, AtcTransmission)]
+    assert release.controller == "tower" and "pushback" in engine.state.clearances
 
 
 def test_the_old_settings_are_the_nearest_modes():

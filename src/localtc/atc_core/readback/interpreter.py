@@ -103,6 +103,7 @@ class InterpretContext:
     traffic: str | None = None
     recent: tuple[str, ...] = ()  # the last few exchanges on this frequency, oldest first: 'ATC: "..."', 'Pilot: "..."'
     more: str = ""  # the rest of the flight, for a cloud model only (``LlmRequest.context``)
+    tower_pushback: bool = False  # the departure tower also handles pushback
 
 
 @dataclass(frozen=True)
@@ -178,7 +179,7 @@ class GrammarInterpreter:
             # Held to saying it, not to how speech-to-text spelled it ("Canada 779"): what's taken for ours on a first
             # call is ours in a readback too.
             callsign_heard = judge(tokens, context.callsign) == "ours"
-        chosen, ambiguous = requested(tokens, context.station_role, context.phase)
+        chosen, ambiguous = requested(tokens, context.station_role, context.phase, tower_pushback=context.tower_pushback)
         if chosen is not None and chosen.intent == "request_ifr_clearance" and asks(text) \
                 and not _has_any(tokens, *CLEARANCE_ASKED) and not _has_any(plainly(tokens), *CLEARANCE_ASKED):
             # "Cleveland Clearance, Frontier 3916, any bad weather en route?", "San Francisco Clearance, is there any

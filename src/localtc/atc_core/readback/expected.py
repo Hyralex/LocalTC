@@ -57,13 +57,14 @@ EXPECTED: Final[dict[str, tuple[frozenset[str], frozenset[str]]]] = {
 }
 
 
-def expected_intents(role: str | None, phase: str | None) -> tuple[str, ...]:
+def expected_intents(role: str | None, phase: str | None, *, tower_pushback: bool = False) -> tuple[str, ...]:
     """The intents that make sense to ``role`` (tower, center ...) in ``phase``. Unknown role or phase: every
     intent, since nothing can be ruled out."""
     fitting = [intent for intent, (roles, phases) in EXPECTED.items()
-               if (role is None or role in roles) and (phase is None or phase in phases)]
+               if (role is None or role in roles or (tower_pushback and role == "tower" and intent == "request_pushback"))
+               and (phase is None or phase in phases)]
     return (*fitting, *ALWAYS)
 
 
-def is_expected(intent: str | None, role: str | None, phase: str | None) -> bool:
-    return intent is None or intent in ALWAYS or intent in expected_intents(role, phase)
+def is_expected(intent: str | None, role: str | None, phase: str | None, *, tower_pushback: bool = False) -> bool:
+    return intent is None or intent in ALWAYS or intent in expected_intents(role, phase, tower_pushback=tower_pushback)

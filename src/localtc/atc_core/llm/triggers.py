@@ -97,7 +97,8 @@ def trigger(grammar: Interpretation, text: str, confidence: float | None = None,
         return "callsign"
     if set(words) & NON_NUMERIC:
         return "non_numeric"
-    if context is not None and not is_expected(grammar.intent, context.station_role, context.phase):
+    if context is not None and not is_expected(grammar.intent, context.station_role, context.phase,
+                                               tower_pushback=context.tower_pushback):
         return "out_of_phase"
     off = (set(words) & OFF_SCRIPT) - OWNS_WORD.get(grammar.intent or "", set())
     if off:
