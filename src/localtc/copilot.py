@@ -141,10 +141,31 @@ class CallWords:
     def __init__(self, engine: AtcEngine) -> None:
         self.engine = engine
 
+    def station_for(self, call: str) -> Facility | None:
+        engine = self.engine
+        facility = engine.facility(self.CONTROLLERS.get(call, ""))
+        if facility is not None:
+            return facility
+        if call == "clearance":
+            return engine.facility("ground")
+        if call == "pushback":
+            own = engine.state.aircraft
+            tower = engine.facility("tower")
+            if tower is not None and tower.airport == engine.state.flight.origin and (own is None or own.on_ground):
+                # At a field without a separate Ground frequency, Tower handles the push and start.
+                return tower
+        return None
+
+    def pushback_problem(self) -> str | None:
+        if "pushback" in self.engine.state.clearances:
+            return "We already have pushback clearance."
+        if self.station_for("pushback") is None:
+            return "I can't request pushback. I couldn't find a Ground or Tower frequency for this airport."
+        return None
+
     def asked(self, call: str) -> tuple[Facility, str] | None:
         """``call``'s station and words; None where there's nobody to make it to."""
-        engine = self.engine
-        f = engine.facility(self.CONTROLLERS.get(call, "")) or (engine.facility("ground") if call == "clearance" else None)
+        f = self.station_for(call)
         if f is None:
             return None
         if call == "pushback":
@@ -391,8 +412,8 @@ class Copilot(CallWords):
             self._established_handoff(t)
         if not self._queue:
             self._catch_up(t)
-        if not self._queue:
-            self._asked(t)  # what the captain asked for on the intercom
+        if not self._queue and (aside := self._asked(t)) is not None:
+            out.append(aside)  # a requested call couldn't be made
         if not self._queue and self.mode == "full":
             self._initiate(t)
         out += self._unanswered(t)
@@ -702,18 +723,20 @@ class Copilot(CallWords):
             return "right" if across > 0 else "left"
         return None
 
-    def _asked(self, t: float) -> None:
+    def _asked(self, t: float) -> Aside | None:
         """Calls the captain asked for on the intercom ("request pushback", "get us taxi", "going around"): made now,
         whatever the mode (in assist too: the captain asked), each once."""
         if self.mode == "off":
-            return
+            return None
         engine, st = self.engine, self.engine.state
         if self.deck.take_want("clearance", t) and "ifr" not in st.clearances:
             self._done.discard("ifr")
             self._call_once("ifr", engine.facility("clearance"), t, self._ifr_request)
-        elif self.deck.take_want("pushback", t) and "pushback" not in st.clearances:
+        elif self.deck.take_want("pushback", t):
+            if problem := self.pushback_problem():
+                return Aside(t, problem)
             self._done.discard("pushback")
-            self._call_once("pushback", engine.facility("ground"), t, self._pushback_request)
+            self._call_once("pushback", self.station_for("pushback"), t, self._pushback_request)
         elif self.deck.take_want("taxi", t) and "taxi" not in st.clearances:
             self._done.discard("taxi")
             self._call_once("taxi", engine.facility("ground"), t, self._taxi_request)
@@ -730,6 +753,7 @@ class Copilot(CallWords):
                     said = "Mayday, mayday, mayday" if word == "mayday" else "Pan-pan, pan-pan, pan-pan"
                     self._push("say", t, text=self._own(word, st.comms.tuned) or
                                f"{said}, {st.comms.tuned.station}, {self._callsign()}, declaring an emergency", pause=0.5)
+        return None
 
     def _needs_pushback(self) -> bool:
         """Parked at a gate (nose in): the way out is a pushback, not a taxi."""

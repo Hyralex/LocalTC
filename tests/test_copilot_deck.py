@@ -13,7 +13,8 @@ from test_crew import FakeBackend, own, said, started
 from test_crew_monitor import FakeEngine, crew
 
 from localtc.atc_core.engine import AtcEngine, EngineConfig
-from localtc.copilot import Copilot, Say
+from localtc.atc_core.facilities import Facility
+from localtc.copilot import Aside, Copilot, Say, Tune
 from localtc.crew import speech_acts
 from localtc.crew.model import CrewModel, persona, unsupported_claim
 from localtc.crew.pm import CHECK_S, CONFIRM_S, PilotMonitoring
@@ -232,6 +233,53 @@ def test_dont_touch_keeps_the_copilots_own_hands_off():
 
 
 # --- the shared flight deck -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("has_ground", [False, True])
+def test_requested_pushback_tunes_the_departure_controller_before_calling(has_ground):
+    engine = AtcEngine(EngineConfig(origin="RPVP", callsign="KR2601"))
+    engine.state.flight.origin = "RPVP"
+    engine.state.aircraft = own(on_ground=True, gs_kt=0.0, ias_kt=0.0, com1_mhz=124.85)
+    engine.state.phase = "PARKED"
+    tower = Facility("tower", "Puerto Princesa Tower", 118.1, "RPVP")
+    ground = Facility("ground", "Puerto Princesa Ground", 121.8, "RPVP")
+    engine.facilities = [tower, ground] if has_ground else [tower]
+    station = ground if has_ground else tower
+    deck = FlightDeck()
+    copilot = Copilot(engine, mode="full", delay_s=(1.0, 1.0), deck=deck)
+    pm = PilotMonitoring(engine, deck=deck, radio_mode=lambda: "full")
+
+    heard(pm, 1.0, "Request pushback and start engine.")
+    assert "pushback" in deck.wants
+    actions = copilot.due(1.0) + copilot.due(3.0)
+    assert [a.mhz for a in actions if isinstance(a, Tune)] == [station.mhz]
+    assert not any(isinstance(a, Say) for a in actions)
+
+    engine.state.comms.tuned = station
+    calls = [a.text for a in copilot.due(5.0) if isinstance(a, Say)]
+    assert len(calls) == 1
+    assert calls[0].startswith(station.station) and "request push and start" in calls[0]
+
+
+@pytest.mark.parametrize("mode", ["full", "off"])
+def test_requested_pushback_explains_when_no_local_controller_exists(mode):
+    engine = AtcEngine(EngineConfig(origin="RPVP"))
+    engine.state.flight.origin = "RPVP"
+    engine.facilities = [Facility("tower", "Other Airport Tower", 118.6, "RPVM")]
+    pm = PilotMonitoring(engine, radio_mode=lambda: mode)
+    assert said(heard(pm, 1.0, "Request pushback.")) == [
+        "I can't request pushback. I couldn't find a Ground or Tower frequency for this airport."]
+    assert not pm.deck.wants
+
+
+def test_a_queued_pushback_request_explains_if_the_station_disappears():
+    engine = AtcEngine(EngineConfig(origin="RPVP"))
+    engine.state.flight.origin = "RPVP"
+    deck = FlightDeck()
+    copilot = Copilot(engine, mode="assist", deck=deck)
+    deck.want("pushback", 1.0)
+    assert [a.text for a in copilot.due(2.0) if isinstance(a, Aside)] == [
+        "I can't request pushback. I couldn't find a Ground or Tower frequency for this airport."]
 
 
 def test_dont_go_around_holds_the_radio_copilots_readback():

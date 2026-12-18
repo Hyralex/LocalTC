@@ -896,15 +896,17 @@ class PilotMonitoring:
             if (call := self._next_call()) is None:
                 return [self._say(t, "Which call?")]
             cmd = Command("radio", call)
-        if mode == "off":
-            # The radio's the captain's, but the captain asked: this one call, made as the radio copilot would.
-            if sure == "low":
-                return [self._ask(t, Intent(0, "do", (cmd,), f"Did you want me to {_radio_words(cmd.value, '').lower()}?",
-                                            t, t + CONFIRM_S, self._context((cmd,)), uid), "confirm")]
-            return self._one_call(t, cmd.value)
         if sure == "low":
             return [self._ask(t, Intent(0, "do", (cmd,), f"Did you want me to {_radio_words(cmd.value, '').lower()}?",
                                         t, t + CONFIRM_S, self._context((cmd,)), uid), "confirm")]
+        if cmd.value == "pushback" and self.engine is not None and not self._online():
+            from localtc.copilot import CallWords
+
+            if problem := CallWords(self.engine).pushback_problem():
+                return [self._say(t, problem)]
+        if mode == "off":
+            # The radio's the captain's, but the captain asked: this one call, made as the radio copilot would.
+            return self._one_call(t, cmd.value)
         self.deck.want(cmd.value, t)
         return [self._say(t, "Asking." if cmd.value != "departure" else "Telling tower.")]
 
@@ -1076,11 +1078,8 @@ class PilotMonitoring:
             elif cmd.action == "emergency":
                 self.deck.want("pan" if cmd.value == "pan" else "mayday", t)
                 out.append(self._say(t, "Declaring it."))
-            elif cmd.action == "radio" and self.radio_mode() == "off":
-                out += self._one_call(t, cmd.value)
             elif cmd.action == "radio":
-                self.deck.want(cmd.value, t)
-                out.append(self._say(t, "Asking."))
+                out += self._radio_command(t, cmd, "high", uid)
             else:
                 # Asked for, as much as one said at once: "Flaps up." on a "yes" was followed by "Speed checked, flaps
                 # up." a second later, the copilot calling for what it had just done.

@@ -65,6 +65,8 @@ a new minor version adds features, a patch fixes them.
   were unreliable and could take LocalTC down. The EFB's Charts tab is ChartFox's again.
 
 ### Fixed
+- **Copilot pushback requests:** at airports without a separate Ground frequency, the copilot tunes Tower and makes the
+  requested push and start call. If neither station is available, it explains why it can't make the call.
 - **The sim loading your flight again no longer starts LocalTC over:** after a crash of the aircraft's own systems, or of
   the sim, load the flight again in the air and it's the same flight: your clearances, level and squawk, the controller
   you're with, the copilot and the cabin all carry on. It works when you pick it up further along the route too. The
