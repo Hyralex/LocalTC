@@ -47,6 +47,7 @@ def flight_hints(engine: AtcEngine) -> VocabularyHints:
             runways += [end.ident for end in geometry.ends]
     here = engine.tracker.context.airport
     taxiways = sorted({p.name for p in here.airport.taxi_paths if p.name and p.name.isalnum()}) if here else []
+    arrivals = engine.arrival_procedures()
     return VocabularyHints(
         callsign=speech.callsign_display(callsign) if callsign else "",
         callsign_spoken=(f"{callsign.telephony} {callsign.flight_number}" if callsign and callsign.is_airline
@@ -56,7 +57,7 @@ def flight_hints(engine: AtcEngine) -> VocabularyHints:
         airports=tuple(dict.fromkeys(airports)),
         runways=tuple(dict.fromkeys(runways)),
         taxiways=tuple(taxiways[:20]),
-        procedures=tuple(p.upper() for p in (engine.cfg.sid, engine.cfg.star) if p),
+        procedures=tuple(dict.fromkeys(p.upper() for p in (engine.cfg.sid, engine.cfg.star, *(a.name for a in arrivals)) if p)),
         extra=_owed(engine),
         fixes=_fixes_in_play(engine),
     )

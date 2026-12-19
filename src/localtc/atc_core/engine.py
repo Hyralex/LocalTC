@@ -142,6 +142,7 @@ from localtc.sim_api import (
     AirportData,
     ApproachesData,
     ArrivalData,
+    ArrivalProcedure,
     DeparturesData,
     AtisReport,
     WeatherReport,
@@ -802,6 +803,7 @@ class AtcEngine(VfrMixin, DiversionMixin, ConditionsMixin, HoldsMixin, RoutingMi
         self._going_around = False
         self._go_around_t = -1e9
         self._star_asked: tuple[str, float, float] | None = None  # the arrival asked for: sent direct to this fix
+        self._pilot_star: tuple[str, str] | None = None  # destination and STAR accepted on the radio
         self._traffic: dict[int, TrafficTarget] = {}
         # What the sim's own AI says of its aircraft (TrafficDetails): its flight, state, runway, stand, frequency
         self._flights: dict[int, TrafficFlight] = {}
@@ -945,7 +947,7 @@ class AtcEngine(VfrMixin, DiversionMixin, ConditionsMixin, HoldsMixin, RoutingMi
         self._gate_wanted: str | None = None  # a gate asked of the apron, sent on to ground: ground's taxi goes there
         self._routes_from: dict[tuple, tuple[str, ...]] = {}  # other aircraft's taxi routes from where they were
         self._star_legs: dict[str, tuple] = {}  # the destination's arrivals (the sim's navdata) by name
-        self._arrivals_at: dict[str, tuple] = {}  # every arrival at an airport (ArrivalProcedure), from the sim
+        self._arrivals_at: dict[str, tuple[ArrivalProcedure, ...]] = {}  # arrivals by airport, from the sim
         self._radar_seen: dict[str, Facility] = {}
         self._expected_runway: str | None = None  # the runway the IFR clearance said to expect
         self._approach_lost_t: float | None = None  # cleared for the approach and flying away from it, since
@@ -1156,7 +1158,7 @@ class AtcEngine(VfrMixin, DiversionMixin, ConditionsMixin, HoldsMixin, RoutingMi
         elif isinstance(event, ApproachesData):
             self._approach_routes[event.airport.upper()] = event.approaches
         elif isinstance(event, ArrivalData):
-            if event.airport.upper() == (self.state.flight.destination or "").upper():
+            if event.name and event.airport.upper() == (self.state.flight.destination or "").upper():
                 self._star_legs[event.name.upper()] = event.legs  # its published speeds: approach's work to them
             if event.others:
                 self._arrivals_at[event.airport.upper()] = event.others
@@ -1692,6 +1694,7 @@ class AtcEngine(VfrMixin, DiversionMixin, ConditionsMixin, HoldsMixin, RoutingMi
                      "approach"):
             setattr(self.cfg, name, getattr(plan, name))
         self.route = Route(self.cfg.route)
+        self._pilot_star = None
         flight = self.state.flight
         flight.rules = self.cfg.rules
         flight.destination = self.cfg.destination.upper() if self.cfg.destination else None
@@ -6855,7 +6858,8 @@ class AtcEngine(VfrMixin, DiversionMixin, ConditionsMixin, HoldsMixin, RoutingMi
             return join is not None or onward, where.left_nm + where.off_nm
         if where is None or where.off_nm > procedures.ON_PATH_NM or (join is not None and where.left_nm <= 0):
             return None
-        if join is None and not onward and geo.distance_nm(own.lat, own.lon) <= VECTOR_FROM_NM \
+        if join is None and not onward and self._pilot_star != (self.state.flight.destination, self.cfg.star) \
+                and geo.distance_nm(own.lat, own.lon) <= VECTOR_FROM_NM \
                 and procedures.shortcut_nm(geo, end, fixes, target, own.lat, own.lon, own.hdg_true,
                                            slow=own.gs_kt < vectors.SLOW_KT) >= procedures.SHORTCUT_NM:
             # The rest of it goes on past the field (the WYNDE3's downwind for O'Hare's east flow, landing west): off it
@@ -7231,20 +7235,30 @@ class AtcEngine(VfrMixin, DiversionMixin, ConditionsMixin, HoldsMixin, RoutingMi
         else:
             self._schedule(t, "approach.missed", {"altitude": altitude}, facility, on_issue=lambda: self._assign(altitude_ft=altitude))
 
+    def arrival_procedures(self) -> tuple[ArrivalProcedure, ...]:
+        return self._arrivals_at.get((self.state.flight.destination or "").upper(), ())
+
     def _star_request(self, interp: Interpretation, facility: Facility, t: float, own: OwnshipState | None) -> None:
         """"Request the STAR" / "resume own navigation": direct to the filed arrival's next fix ahead, the headings
         over. A pilot vectored far off the arrival had no way to ask for it. Unable without an arrival filed, with
         none of its fixes still ahead, or once cleared for the approach."""
         st = self.state
+        if own is None or not self._airborne_controller(facility, own) or "approach" in st.clearances or self._going_around:
+            self._schedule(t, "common.unable", {}, facility)
+            return
         star = self.cfg.star
-        fixes = list(self.route.procedure(star, "DSC")) if star and own is not None else []
+        requested = str(interp.values.get("procedure") or "").upper()
+        if requested and (requested != (star or "").upper() or not self.route.procedure(star, "DSC")):
+            self._named_star(requested, facility, t, own)
+            return
+        fixes = list(self.route.procedure(star, "DSC"))
         if star and fixes and (entry := self._star_entry(fixes[0])) is not None:
             fixes = [entry, *fixes]  # (its first fix is the one it starts from: "BEANO3" from BEANO)
         on_star = {f.ident for f in fixes}
         route = self._route_points() if fixes else []  # (the route's progress is the whole route's: the next fix on it)
-        i = self._next_fix(own, route) if route and own is not None else None
+        i = self._next_fix(own, route) if route else None
         ahead = [p for p in route[i:] if p[0] in on_star] if i is not None else []
-        if not ahead or "approach" in st.clearances or self._going_around:
+        if not ahead:
             self._schedule(t, "common.unable", {}, facility)
             return
         fix, lat, lon = ahead[0]
@@ -7256,6 +7270,77 @@ class AtcEngine(VfrMixin, DiversionMixin, ConditionsMixin, HoldsMixin, RoutingMi
             self._star_asked = (fix, lat, lon)
 
         self._schedule(t, "common.direct", {"fix": fix}, facility, on_issue=resume)
+
+    def _named_star(self, requested: str, facility: Facility, t: float, own: OwnshipState) -> None:
+        """Build a replacement arrival from destination navdata and amend the route when cleared."""
+        st = self.state
+        procedure = next((p for p in self.arrival_procedures() if p.name.upper() == requested), None)
+        if procedure is None:
+            self._schedule(t, "common.arrival_unavailable", {"procedure": requested}, facility, expects_readback=False)
+            return
+        plan = self._arrival_plan(own)
+        runway = plan["approach"].landing_runway if plan else st.assignments.arrival_runway or self.cfg.arr_runway
+        if runway and not procedures.serves_runway(procedure.legs, runway):
+            self._schedule(t, "common.arrival_wrong_runway", {"procedure": procedure.name, "runway": runway},
+                           facility, expects_readback=False)
+            return
+        if not runway or self._holding():
+            self._schedule(t, "common.unable", {}, facility)
+            return
+
+        dest = (st.flight.destination or "").upper()
+        filed = self.route.procedure(self.cfg.star, "DSC")
+        first = self.route.fixes.index(filed[0]) if filed else len(self.route.fixes)
+        head = tuple(f for f in self.route.fixes[:first] if f.ident.upper() != dest)
+        tail = tuple(f for f in self.route.fixes if f.ident.upper() == dest)
+        transitions = {leg.transition.upper() for leg in procedure.legs
+                       if leg.transition and not leg.transition.upper().startswith("RW")}
+        entry = next((f.ident for f in reversed(head) if f.ident.upper() in transitions), "")
+        legs = procedures.star_route(procedure, runway, entry)
+        known = {f.ident.upper(): (f.lat, f.lon) for f in self.route.fixes}
+        arrival: list[RouteFix] = []
+        for leg in legs:
+            point = (leg.lat, leg.lon) if leg.lat is not None and leg.lon is not None else known.get(leg.fix.upper())
+            if point is None:
+                self._schedule(t, "common.arrival_unavailable", {"procedure": procedure.name}, facility, expects_readback=False)
+                return
+            arrival.append(RouteFix(leg.fix.upper(), *point, stage="DSC", via=procedure.name))
+        here = (own.lat, own.lon)
+        join = next(((i, f) for i, f in enumerate(arrival)
+                     if abs((bearing_deg(*here, f.lat, f.lon) - own.hdg_true + 540) % 360 - 180) < 100), None)
+        if join is None:
+            self._schedule(t, "common.unable", {}, facility)
+            return
+        index, fix = join
+        point = (fix.lat, fix.lon)
+        if self._hazards_on(here, point, own.alt_indicated_ft) or (self.terrain and
+                (self.terrain.route_corridor_ft([here, point]) or 0) > own.alt_indicated_ft):
+            self._schedule(t, "common.unable", {}, facility)
+            return
+        if self.cfg.unscripted and (minutes := self._direct_held(own, fix.ident)) is not None:
+            self._schedule(t, "common.unable_direct_sequence", {"minutes": minutes}, facility, expects_readback=False)
+            return
+        slots: dict[str, Any] = {"fix": fix.ident, "procedure": procedure.name}
+        instruction = "common.change_arrival"
+        if self._via_floor is not None:
+            slots["altitude"] = int(round(own.alt_indicated_ft, -2))
+            instruction = "common.change_arrival_maintain"
+
+        def amend() -> None:
+            self.route = Route(head + tuple(arrival) + tail)
+            self.cfg = replace(self.cfg, star=procedure.name)
+            self._pilot_star = (dest, procedure.name)
+            self._star_legs[requested] = tuple(legs)
+            self._route_reached = len(head) + index
+            self._via_floor = None
+            self._assign(heading=None, arrival_runway=runway)
+            if "altitude" in slots:
+                self._assign(altitude_ft=slots["altitude"])
+            self._heading_given = None
+            self._vector_leg = self._vector_side = None
+            self._star_asked = (fix.ident, fix.lat, fix.lon)
+
+        self._schedule(t, instruction, slots, facility, on_issue=amend)
 
     def _go_around_checkin(self, t: float, facility: Facility, own: OwnshipState) -> None:
         """Back with approach after going around ("going around, 1,000 climbing 2,200"): radar contact, the altitude
@@ -9937,6 +10022,7 @@ class AtcEngine(VfrMixin, DiversionMixin, ConditionsMixin, HoldsMixin, RoutingMi
         for key, value in values.items():
             if key == "heading" and value is not None:
                 self._heading_given = (self._t, value, 0)  # (when, heading, times checked)
+                self._star_asked = None
             if key == "arrival_runway" and value != self.state.assignments.arrival_runway:
                 # What the destination's ATIS was landing on when it was given (() none: the runway was a guess)
                 info = self.current_atis(self.state.flight.destination)

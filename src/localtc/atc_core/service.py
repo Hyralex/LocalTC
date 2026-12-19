@@ -26,6 +26,7 @@ from localtc.sim_api import (
     PttReleased,
     RequestAirportData,
     RequestApproaches,
+    RequestArrival,
     RequestDepartures,
     SetComFrequency,
     SimSource,
@@ -135,6 +136,7 @@ class AtcService:
             icao = self.engine.approach_requests.pop(0)
             if self.source is not None:
                 await self.source.send(RequestApproaches(icao=icao))
+                await self.source.send(RequestArrival(icao=icao))
         while self.engine.airport_requests:
             icao = self.engine.airport_requests.pop(0)
             cached = await asyncio.to_thread(self.cache.get, icao) if self.cache else None

@@ -10,6 +10,7 @@ from localtc.atc_core.readback.extract import (
     _runway_at,
     altitudes,
     hold_short,
+    procedures,
     runways,
 )
 from localtc.atc_core.readback.expected import ALWAYS, GROUND_PHASES, is_expected
@@ -138,6 +139,30 @@ def _fix(tokens: list[Token]) -> str | None:
             words.append(token.text)
         if words:
             return " ".join(words).upper() if len(words[0]) <= 5 and len(words) == 1 else " ".join(words).title()
+    return None
+
+
+def _arrival_name(tokens: list[Token]) -> str | None:
+    """Read the procedure next to 'arrival' or 'STAR', in either order."""
+    start = None
+    for i, token in enumerate(tokens):
+        if token.text in ("request", "requesting", "fly", "follow", "rejoin", "change", "like", "want", "need", "get", "we"):
+            start = i + 1
+        if start is None or token.text not in ("arrival", "star"):
+            continue
+        if named := procedures([*tokens[start:i], Token("word", "arrival")]):
+            return named[0]
+        # Reuse the readback extractor for "arrival BUL one Alpha" as if 'arrival' came last.
+        for j in range(i + 1, min(i + 6, len(tokens))):
+            if tokens[j].kind == "number":
+                end = j + 1
+                if end < len(tokens) and len(tokens[end].text) == 1 and tokens[end].text.isalpha():
+                    end += 1
+                if named := procedures([*tokens[i + 1:end], Token("word", "arrival")]):
+                    return named[0]
+                break
+            if tokens[j].text in ("runway", "approach", "instead", "for", "at"):
+                break
     return None
 
 
@@ -561,11 +586,13 @@ def match_intents(tokens: list[Token]) -> list[IntentMatch]:
         place is not None and not approach and not runways(tokens)))  # "vectors to Yuma": somewhere else to land
     # "Request the STAR", "follow the published arrival", "can we fly the STAR instead of vectors", "resume own
     # navigation": the arrival flown as filed, no more headings. (A pilot vectored far off the arrival couldn't ask.)
+    arrival = _arrival_name(tokens) if asking or _has_any(tokens, ("follow",), ("fly",), ("rejoin",)) else None
     wants_star = (asking or _has_any(tokens, ("resume",), ("follow",), ("fly",), ("rejoin",))) \
-        and _has_any(tokens, ("star",), ("published", "arrival"), ("the", "arrival"), ("own", "navigation")) \
+        and (arrival or _has_any(tokens, ("star",), ("published", "arrival"), ("the", "arrival"), ("own", "navigation"))) \
+        and (arrival or not _has_any(tokens, ("arrival", "runway"), ("arrival", "approach"))) \
         and not _has_any(tokens, ("atis",), ("information",), ("frequency",))
     if wants_star and not diverting:
-        add("request_star")
+        add("request_star", procedure=arrival)
     if diverting and _has_any(tokens, *HEDGED):
         diverting = False  # "we might need to divert later, we'll let you know": not yet
     if diverting:
@@ -575,7 +602,7 @@ def match_intents(tokens: list[Token]) -> list[IntentMatch]:
     if asking and returning and not diverting:
         add("request_return")
     # (Not "20 left for weather": no runway 20L.)
-    if asking and (approach or runways(tokens)) and not _has_any(tokens, ("taxi",), ("final",)) \
+    if asking and not arrival and (approach or runways(tokens)) and not _has_any(tokens, ("taxi",), ("final",)) \
             and not (weather and not approach):
         add("request_runway", runway=next(iter(runways(tokens)), None), approach=approach)
     if any(t.text in CONDITION_WORDS for t in tokens) and not asking:

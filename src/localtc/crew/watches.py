@@ -214,7 +214,7 @@ class WatchMixin:
         self.turbulence = Turbulence()
         self.shear = WindShear()
         self.requests: list[Any] = []  # sim commands for the PM to send: the arrival's restrictions, airport layouts
-        self.arrival_asked = False
+        self.arrival_asked: tuple[str, str] | None = None
         self.restrictions: list[Restriction] = []
         self.step_weight: float | None = None  # the weight at the last cruise level (the fallback's reference)
         self.step_level = 0
@@ -247,9 +247,15 @@ class WatchMixin:
 
     def _watch_arrival(self: Any, data: ArrivalData) -> None:
         """The STAR's restrictions: its common part, and the transitions on the plan's route or to the runway."""
+        if not data.name:
+            return  # a catalog request from ATC
         plan = getattr(self.engine, "route", None)
         route = {f.ident.upper(): f for f in getattr(plan, "fixes", ())}
         st = self.engine.state if self.engine is not None else None
+        star = getattr(self.engine.cfg, "star", "") if st is not None else ""
+        if st is not None and (data.airport.upper() != (st.flight.destination or "").upper()
+                               or (star and data.name.upper() != star.upper())):
+            return
         runway = (st.assignments.arrival_runway or "") if st is not None else ""
         out: list[Restriction] = []
         seen: set[str] = set()
@@ -408,10 +414,13 @@ class WatchMixin:
         if st is None or own.on_ground:
             return
         star, dest = getattr(self.engine.cfg, "star", None), st.flight.destination
-        if star and dest and not self.arrival_asked and self.phase in ("CRUISE", "ARRIVAL"):
+        if self.arrival_asked and self.arrival_asked != (dest, star):
+            self.arrival_asked = None
+            self.restrictions.clear()
+        if star and dest and self.arrival_asked is None and self.phase in ("CRUISE", "ARRIVAL", "APPROACH"):
             geo = self.engine.geometry(dest)
             if geo is not None and haversine_nm(own.lat, own.lon, geo.airport.lat, geo.airport.lon) <= ARRIVAL_ASK_NM:
-                self.arrival_asked = True
+                self.arrival_asked = (dest, star)
                 self.requests.append(RequestArrival(icao=dest, name=star))
         if not self.restrictions:
             return

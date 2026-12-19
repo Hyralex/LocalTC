@@ -230,6 +230,30 @@ readback = { required = ["fix"] }
 pilot_readback = "Direct {fix}, {callsign_short}."
 
 [[template]]
+id = "common.change_arrival"
+controller = "any"
+text = ["{callsign}, cleared direct {fix}, cleared {procedure} arrival."]
+readback = { required = ["fix", "procedure"] }
+pilot_readback = "Direct {fix}, cleared {procedure} arrival, {callsign_short}."
+
+[[template]]
+id = "common.change_arrival_maintain"
+controller = "any"
+text = ["{callsign}, cleared direct {fix}, cleared {procedure} arrival, maintain {altitude}."]
+readback = { required = ["fix", "procedure", "altitude"] }
+pilot_readback = "Direct {fix}, cleared {procedure} arrival, maintain {altitude}, {callsign_short}."
+
+[[template]]
+id = "common.arrival_unavailable"
+controller = "any"
+text = ["{callsign}, unable {procedure} arrival, procedure unavailable in destination navdata."]
+
+[[template]]
+id = "common.arrival_wrong_runway"
+controller = "any"
+text = ["{callsign}, unable {procedure} arrival for runway {runway}."]
+
+[[template]]
 id = "common.expect_runway"
 controller = "any"
 text = [

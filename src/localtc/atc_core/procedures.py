@@ -219,7 +219,7 @@ def _same_runway(a: str, b: str) -> bool:
     return a.upper().lstrip("0") == b.upper().lstrip("0")
 
 
-def _serves(legs, runway: str, *, any_runway: bool = True) -> bool:
+def serves_runway(legs, runway: str, *, any_runway: bool = True) -> bool:
     """An arrival's legs go to ``runway``: one of its runway transitions is for it ("RW30L"; "RW30B" both 30L and
     30R). With no runway transitions at all, any runway (``any_runway``)."""
     runways = {leg.transition[2:].upper() for leg in legs if leg.transition.upper().startswith("RW")}
@@ -241,15 +241,15 @@ def star_for_runway(arrivals, runway: str, filed: str | None, entry: tuple[str, 
     Dubai, filed VUTE3E for 12R with 30L in use: "cleared VUTE3E arrival, expect ILS runway 30L", an arrival that only
     goes to runways 12L and 12R, and vectors that started before the flight was on it."""
     found = [p for p in arrivals if filed and (p.name.upper() == filed.upper() or _same_sid(p.name, filed))]
-    if found and any(_serves(p.legs, runway) for p in found):
+    if found and any(serves_runway(p.legs, runway) for p in found):
         return found[0]
     if filed and not found:
         # The one filed in another cycle (Dubai, filed VUTE3D round the south; the sim's navdata has VUTE4D): the same
         # arrival, not the VUTE4C round the north, which the FMC didn't have and the flight didn't fly.
-        revised = next((p for p in arrivals if _revision(p.name, filed) and _serves(p.legs, runway)), None)
+        revised = next((p for p in arrivals if _revision(p.name, filed) and serves_runway(p.legs, runway)), None)
         if revised is not None:
             return revised
-    candidates = sorted((p for p in arrivals if _serves(p.legs, runway, any_runway=False)), key=lambda p: p.name)
+    candidates = sorted((p for p in arrivals if serves_runway(p.legs, runway, any_runway=False)), key=lambda p: p.name)
     wanted = {e.upper() for e in entry}
     if wanted and (hit := next((p for p in candidates if wanted & {leg.fix.upper() for leg in p.legs}), None)) is not None:
         return hit
@@ -266,7 +266,7 @@ def star_route(procedure, runway: str, entry: str = "") -> list:
     enroute = [leg for leg in legs if leg.transition and not leg.transition.upper().startswith("RW")
                and leg.transition.upper() == entry.upper()]
     common = [leg for leg in legs if not leg.transition]
-    to_runway = [leg for leg in legs if leg.transition.upper().startswith("RW") and _serves([leg], runway, any_runway=False)]
+    to_runway = [leg for leg in legs if leg.transition.upper().startswith("RW") and serves_runway([leg], runway, any_runway=False)]
     if to_runway:
         first = to_runway[0].transition
         to_runway = [leg for leg in to_runway if leg.transition == first]

@@ -451,6 +451,55 @@ def test_a_star_that_doesnt_go_to_the_runway_in_use_is_swapped_for_one_that_does
         assert [f.ident for f in engine.route.fixes] == fixes
 
 
+def test_named_arrival_request_replaces_the_active_star_and_clears_the_join():
+    from localtc.atc_core.readback import GrammarInterpreter, InterpretContext
+    from localtc.atc_core.route import Route, RouteFix
+    from localtc.sim_api import ArrivalData, ArrivalLeg, ArrivalProcedure
+
+    grammar = GrammarInterpreter()
+    context = InterpretContext(phase="ARRIVAL", station_role="center")
+    for text in ("Request arrival BUL1A", "Request the BUL one Alpha arrival", "Request STAR BUL1A"):
+        request = grammar.interpret(text, None, context)
+        assert (request.intent, request.values) == ("request_star", {"procedure": "BUL1A"}), text
+    assert grammar.interpret("Request arrival runway 14R", None, context).intent == "request_runway"
+
+    engine = engine_at_kbfi()
+    engine.state.flight.destination = "KBFI"
+    engine.cfg.star = "OLD1"
+    engine.route = Route((RouteFix("ENRTE", 48.2, -122.31), RouteFix("OLDFX", 47.7, -122.31, stage="DSC", via="OLD1"),
+                          RouteFix("KBFI", 47.53, -122.31)))
+    engine.state.aircraft = _own(engine, 100.0, lat=48.0, lon=-122.31, hdg_true=180.0, on_ground=False, alt=8000.0)
+    engine._assign(arrival_runway="14R", heading=160, altitude_ft=4000)
+    engine._via_floor = 4000
+    legs = (ArrivalLeg(fix="BULET", lat=47.85, lon=-122.31, altitude="above", alt1_ft=5000),
+            ArrivalLeg(fix="FINNE", lat=47.7, lon=-122.31, transition="RW14R"))
+    wrong_runway = ArrivalProcedure(name="BUL1B", legs=(ArrivalLeg(fix="WESTT", transition="RW32L"),))
+    arrival = ArrivalProcedure(name="BUL1A", legs=legs)
+    engine.handle(ArrivalData(t=99.0, airport="KBFI", name="", others=(arrival, wrong_runway)))
+
+    for text, instruction in (("Request arrival XXX1A", "common.arrival_unavailable"),
+                              ("Request arrival BUL1B", "common.arrival_wrong_runway")):
+        engine._request(grammar.interpret(text, None, context), CENTER, 100.0)
+        assert engine._scheduled.pop().instruction_id == instruction
+        assert engine.cfg.star == "OLD1"
+
+    engine._request(request, CENTER, 100.0)
+    item = engine._scheduled.pop()
+    assert item.instruction_id == "common.change_arrival_maintain"
+    assert item.slots == {"fix": "BULET", "procedure": "BUL1A", "altitude": 8000}
+    assert engine.cfg.star == "OLD1"
+    transmission = engine._issue(item, 102.0)
+    assert "cleared direct BULET, cleared BUL1A arrival" in transmission.text
+    assert engine.cfg.star == "BUL1A"
+    assert [f.ident for f in engine.route.fixes] == ["ENRTE", "BULET", "FINNE", "KBFI"]
+    assert engine._star_legs["BUL1A"] == legs
+    assert engine._via_floor is None and engine.state.assignments.altitude_ft == 8000
+    assert engine.state.assignments.heading is None
+    assert engine._radar_vectors(engine.state.aircraft) is False
+    readback = grammar.interpret("Direct BULET, cleared BUL1A arrival, maintain eight thousand", engine.state.pending, context)
+    assert readback.kind == "readback" and readback.status == "correct", readback
+
+
 def test_a_go_around_on_the_final_isnt_joining_it_again():
     """Going around two miles out, still lined up and climbing: approach cleared the approach again (which ended the
     go-around), and tower cleared the flight to land over the pilot's "going around"."""

@@ -166,6 +166,7 @@ class RoutingMixin:
     _shortcut_t: float
     _hazards_told: set[str]
     _shortcut_offer: Offer | None
+    _star_asked: tuple[str, float, float] | None
 
     # --- the route ahead -----------------------------------------------------------------------------------------
 
@@ -242,7 +243,8 @@ class RoutingMixin:
         reroute): "say intentions", and again every ``OFF_COURSE_AGAIN_S`` while it stays off."""
         st, t = self.state, own.t
         if facility.controller != "center" or st.pending is not None or P(st.phase) is not P.CRUISE or self._vfr \
-                or st.assignments.heading is not None or self._holding() or self.diversion.target is not None \
+                or st.assignments.heading is not None or self._star_asked is not None \
+                or self._holding() or self.diversion.target is not None \
                 or any(a.state == "active" for a in self.amendments) \
                 or t - getattr(self, "_off_course_t", -math.inf) < OFF_COURSE_AGAIN_S:
             return False
@@ -280,7 +282,8 @@ class RoutingMixin:
         st, t = self.state, own.t
         if facility.controller != "center" or st.pending is not None or t - self._shortcut_t < SHORTCUT_EVERY_S \
                 or P(st.phase) not in (P.CRUISE,) or self._workload(facility, t) == "busy" or self._vfr \
-                or st.assignments.heading is not None or any(a.state == "active" and a.kind in ("deviation", "reroute")
+                or st.assignments.heading is not None or self._star_asked is not None \
+                or any(a.state == "active" and a.kind in ("deviation", "reroute")
                                                                 for a in self.amendments):
             return False
         points = self._route_points()

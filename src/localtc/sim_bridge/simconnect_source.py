@@ -1148,7 +1148,7 @@ class SimConnectSource:
             log.warning("Couldn't ask for the approaches at %s: %s", icao, exc)
 
     def _request_arrival(self, dll: SimConnectApi, handle: int, icao: str, name: str) -> None:
-        if not getattr(self, "_arrivals_ok", False) or not facilities.plausible_ident(icao) or not name:
+        if not getattr(self, "_arrivals_ok", False) or not facilities.plausible_ident(icao):
             return
         request_id = self._next_facility_request
         self._next_facility_request += 1

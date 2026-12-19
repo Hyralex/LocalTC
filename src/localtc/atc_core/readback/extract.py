@@ -647,7 +647,7 @@ def procedures(tokens: list[Token], expected: Any = None) -> list[str]:
             continue
         n = k - 1
         suffix = ""
-        if tokens[n].kind == "letter" and len(tokens[n].text) == 1 and n >= 2:  # "laze one alpha": LAZE1A
+        if len(tokens[n].text) == 1 and tokens[n].text.isalpha() and n >= 2:  # "laze one alpha" or "LAZE1A"
             suffix, n = tokens[n].text.upper(), n - 1
         number = tokens[n]
         if number.kind != "number" or len(number.text) != 1:

@@ -29,10 +29,10 @@ class RequestDepartures(SimCommand, tag="request_departures"):
 
 
 class RequestArrival(SimCommand, tag="request_arrival"):
-    """Fetch an airport's arrival procedure (STAR) by name, with its restrictions; answered with ``ArrivalData``."""
+    """Fetch an airport's STARs. With a name, also return that STAR's legs in ``ArrivalData.legs``."""
 
     icao: str
-    name: str
+    name: str = ""
 
 
 class SetComFrequency(SimCommand, tag="set_com_frequency"):
