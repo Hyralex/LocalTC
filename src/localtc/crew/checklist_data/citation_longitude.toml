@@ -14,6 +14,7 @@ phase = "cockpit_prep"
 items = [
   ["Cockpit inspection", "Complete"],
   ["Engine indications and CAS", "Checked"],
+  ["APU", "Started if not already running"],
   ["G5000 flight plan", "Verified"],
   ["Takeoff data", "Complete"],
   ["Takeoff V-speeds", "Set"],
@@ -82,6 +83,7 @@ items = [
   ["Throttles", "Climb detent"],
   ["Pressurization", "Checked"],
   { challenge = "Altimeters at transition altitude", response = "Standard when applicable", manual = true },
+  ["APU before climbing above FL350", "Off"],
 ]
 
 [[list]]
@@ -90,6 +92,7 @@ name = "Descent"
 phase = "descent"
 items = [
   ["Pressurization landing elevation", "Verified"],
+  ["APU at or below FL310", "Start as desired"],
   ["Arrival and approach legs", "Checked"],
   { challenge = "Altimeters at transition level", response = "Local QNH when applicable", manual = true },
 ]
