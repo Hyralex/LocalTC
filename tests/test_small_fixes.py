@@ -1,9 +1,12 @@
 """Small behaviours: an "a" in a taxi readback, Synaptic's blank checklist values, a yes at the end of muddled words,
-a checklist named with "approach" in it, deboarding asked for in Whisper's spelling, the voices of a region shared."""
+a checklist named with "approach" in it, pilot-confirmed checklist items, deboarding asked for in Whisper's spelling,
+the voices of a region shared."""
+
+from types import SimpleNamespace
 
 from localtc.atc_core.readback import extract
 from localtc.atc_core.readback.normalize import normalize
-from localtc.crew import cabin, checklist_db, speech_acts
+from localtc.crew import cabin, checklist_db, checklist_run, checklists, speech_acts
 from localtc.tts.persona import Casting, persona_for
 
 
@@ -18,6 +21,34 @@ def test_synaptic_blanks_are_the_flights_values_or_left_out():
     assert checklist_db._blank("Altimeters", "() Set and\ncross-checked") == "{altimeter} Set and cross-checked"
     assert checklist_db._blank("FLAP", "() indicating") == "{flaps} indicating"
     assert checklist_db._blank("Minima", "() set") == "set"
+
+
+def test_longitude_bundled_checklist_matches_c700_and_leaves_cockpit_checks_to_the_pilot():
+    library = checklist_db.Library()
+    book = library.for_aircraft("Cessna Longitude Asobo", "C700")
+    assert book is not None and book.name == "Cessna Citation Longitude"
+    assert library.for_aircraft("", "C700") == book
+    assert library.for_aircraft("Cessna Citation CJ4", "C25C") is None
+    assert all(book.get(checklists.named(checklist.name)) == checklist for checklist in book.checklists)
+
+    panel = SimpleNamespace(
+        own=SimpleNamespace(gear_down=True, parking_brake=True),
+        systems=SimpleNamespace(spoilers_armed=False),
+        profile=SimpleNamespace(unread=()),
+    )
+    landing = book.get("landing")
+    assert landing is not None
+    manual_checks = {line.challenge: line for line in landing.lines if line.manual}
+    shown = next(checklist for checklist in book.to_json()["checklists"] if checklist["id"] == "landing")
+    for challenge in ("Landing gear", "Landing flaps", "Speedbrake lever"):
+        assert checklist_run.seen(manual_checks[challenge], panel, {}) is None
+        assert checklist_run.side(manual_checks[challenge]) == "captain"
+        assert not next(line for line in shown["lines"] if line["challenge"] == challenge)["sensed"]
+
+    before_start = book.get("before_start")
+    assert before_start is not None
+    parking_brake = next(line for line in before_start.lines if line.challenge == "Parking brake")
+    assert checklist_run.seen(parking_brake, panel, {}) == ("set", True)
 
 
 def test_a_yes_at_the_end_of_muddled_words():

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from localtc.atc_core.phraseology import speech
 from localtc.crew.actions import Cockpit
-from localtc.crew.checklist_db import Checklist, Line, fill, sense_key
+from localtc.crew.checklist_db import Checklist, Line, fill
 from localtc.crew.commands import Command
 
 MODES = ("challenge", "read", "auto")
@@ -71,13 +71,15 @@ def wanted_on(response: str) -> bool | None:
 def seen(line: Line, c: Cockpit, values: dict[str, str]) -> tuple[str, bool | None] | None:
     """What the copilot sees of a line: (in words, whether it's as the checklist wants it, None: nothing wanted to
     compare it with), or None when it can't see it."""
+    if line.manual:
+        return None
     if line.condition is not None:
         var, op, want = line.condition
         value = _read(var, c)
         if value is not None:
             ok = OPS.get(op, OPS["=="])(value, want)
             return ("as it should be" if ok else "not as it should be"), ok
-    key = sense_key(line.challenge)
+    key = line.sensor
     if key is None or c.own is None:
         return None
     response = fill(line.response, values)
@@ -139,7 +141,7 @@ ALTIMETER_BY_ITSELF = False  # the copilot sets the altimeter only when asked to
 
 def fix_for(line: Line, c: Cockpit, values: dict[str, str]) -> Command | None:
     """What the copilot sends to set a line of its own side that isn't right."""
-    key = sense_key(line.challenge)
+    key = line.sensor
     response = fill(line.response, values).upper()
     if key == "seatbelt":
         on = wanted_on(response)
@@ -160,7 +162,7 @@ def fix_for(line: Line, c: Cockpit, values: dict[str, str]) -> Command | None:
 
 def side(line: Line) -> str:
     """Whose an item is: "copilot" for its own side, else "captain"."""
-    return "copilot" if sense_key(line.challenge) in COPILOT_SIDE else "captain"
+    return "copilot" if line.sensor in COPILOT_SIDE else "captain"
 
 
 def say(line: Line, values: dict[str, str]) -> str:

@@ -1824,7 +1824,7 @@ class Monitor(WatchMixin):
             pr.held = False
             pr.results[pr.index] = "ok"
             pr.index += 1
-            plan = values.get(run.sense_key(line.challenge) or "", "")
+            plan = values.get(line.sensor or "", "")
             self._advance(t, opener=f"{run._speakable(line.challenge)} {shown[0]}" + (f", the plan had {plan}." if plan else "."))
             return True
         if pr.held and INSIST.search(text.lower()):

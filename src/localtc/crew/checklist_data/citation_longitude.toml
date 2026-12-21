@@ -1,0 +1,151 @@
+# Abbreviated normal checklist for the stock MSFS 2020 Cessna Citation Longitude.
+# Working Title Model 700 Operator's Guide, sections XVI (Lighting) and XVII (Normal Procedures):
+# https://flightsimulator.azureedge.net/wp-content/uploads/2023/02/Cessna-Model-700-Operators-Guide.pdf
+# Manual items require cockpit confirmation because LocalTC's generic sensors cannot verify them.
+[set]
+name = "Cessna Citation Longitude"
+source = "Abbreviated MSFS normal checklist from the Working Title Citation Longitude Model 700 Operator's Guide"
+match = ["Cessna Longitude", "Citation Longitude", "Asobo_Longitude", "C700"]
+
+[[list]]
+id = "cockpit_prep"
+name = "Cockpit preparation"
+phase = "cockpit_prep"
+items = [
+  ["Cockpit inspection", "Complete"],
+  ["Engine indications and CAS", "Checked"],
+  ["G5000 flight plan", "Verified"],
+  ["Takeoff data", "Complete"],
+  ["Takeoff V-speeds", "Set"],
+  ["Takeoff trim", "Set"],
+  ["Pressurization landing elevation", "Set"],
+  { challenge = "Fuel quantity and balance", response = "Checked", manual = true },
+]
+
+[[list]]
+id = "before_start"
+name = "Before start"
+phase = "before_start"
+items = [
+  ["Parking brake", "Set"],
+  { challenge = "Beacon mode on the exterior lights page", response = "Normal", manual = true },
+  ["Engine indications and CAS", "Checked"],
+]
+
+[[list]]
+id = "after_start"
+name = "After start"
+phase = "after_start"
+items = [
+  ["Engines", "Stable at idle"],
+  ["Starter indications", "Clear"],
+  ["Engine indications and CAS", "Checked"],
+]
+
+[[list]]
+id = "taxi"
+name = "Before taxi"
+phase = "taxi"
+items = [
+  ["Flight controls", "Free and correct"],
+  { challenge = "Speedbrake lever", response = "Retracted", manual = true },
+  ["Takeoff flaps", "{flaps}"],
+  ["Flight instruments and avionics", "Checked"],
+  { challenge = "Altimeters", response = "Set and cross-checked", manual = true },
+  ["Engine ice protection", "As required"],
+  ["Exterior lights", "As required"],
+]
+
+[[list]]
+id = "line_up"
+name = "Before takeoff"
+phase = "line_up"
+items = [
+  ["Takeoff flaps", "{flaps}"],
+  { challenge = "Speedbrake lever", response = "Retracted", manual = true },
+  ["Takeoff trim", "Set"],
+  ["Ice protection", "As required"],
+  ["Takeoff V-speeds", "Displayed"],
+  ["Speed selector", "FMS"],
+  ["Takeoff briefing", "Complete"],
+  ["Engine indications and CAS", "Checked"],
+  ["Exterior lights", "As required for runway entry"],
+]
+
+[[list]]
+id = "after_takeoff"
+name = "After takeoff"
+phase = "after_takeoff"
+items = [
+  ["Landing gear at positive rate", "Up"],
+  ["Flaps at or above V2 plus 20 knots", "Up"],
+  ["Throttles", "Climb detent"],
+  ["Pressurization", "Checked"],
+  { challenge = "Altimeters at transition altitude", response = "Standard when applicable", manual = true },
+]
+
+[[list]]
+id = "descent"
+name = "Descent"
+phase = "descent"
+items = [
+  ["Pressurization landing elevation", "Verified"],
+  ["Arrival and approach legs", "Checked"],
+  { challenge = "Altimeters at transition level", response = "Local QNH when applicable", manual = true },
+]
+
+[[list]]
+id = "approach"
+name = "Approach"
+phase = "approach"
+items = [
+  ["Landing V-speeds", "Set"],
+  ["Landing distance", "Calculated"],
+  ["Ice protection", "As required"],
+  ["Navigation aids", "Set for approach"],
+  ["Minimums", "Set"],
+  { challenge = "Altimeters", response = "Verified", manual = true },
+  ["Approach briefing", "Complete"],
+  ["Approach flaps", "One or two as required"],
+]
+
+[[list]]
+id = "landing"
+name = "Before landing"
+phase = "landing"
+items = [
+  { challenge = "Landing gear", response = "Down, three green", manual = true },
+  { challenge = "Landing flaps", response = "Full", manual = true },
+  ["Exterior lights", "As required"],
+  { challenge = "Speedbrake lever", response = "Retracted", manual = true },
+  ["Engine indications and CAS", "Checked"],
+]
+
+[[list]]
+id = "after_landing"
+name = "After landing"
+phase = "after_landing"
+items = [
+  ["Thrust reversers", "Stowed"],
+  ["Flaps", "As desired"],
+  ["Engine ice protection", "As required"],
+  ["Wing and stabilizer ice protection", "Off"],
+  ["Landing and taxi lights", "As required"],
+  { challenge = "Overhead anti-collision lights", response = "As required", manual = true },
+]
+
+[[list]]
+id = "parking"
+name = "Shutdown"
+phase = "parking"
+items = [
+  ["Throttles", "Idle"],
+  ["Parking brake", "Set"],
+  ["Engine ice protection", "Off"],
+  ["Engine run and stop buttons", "Off"],
+  ["Emergency lights", "Off"],
+  ["Standby power", "Off"],
+  ["APU", "Off"],
+  ["Exterior lights", "Off"],
+  ["Batteries", "Off"],
+]

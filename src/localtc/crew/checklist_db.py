@@ -53,6 +53,11 @@ class Line:
     condition: tuple[str, str, float] | None = None
     action: tuple[str, int] | None = None
     note: bool = False  # a line to read, nothing to answer
+    manual: bool = False  # the pilot confirms this item without a generic simulator check
+
+    @property
+    def sensor(self) -> str | None:
+        return None if self.manual else sense_key(self.challenge)
 
 
 @dataclass(frozen=True)
@@ -88,7 +93,7 @@ class ChecklistSet:
         return {"name": self.name, "source": self.source, "origin": self.origin,
                 "checklists": [{"id": c.id, "name": c.name, "phase": c.phase,
                                 "lines": [{"challenge": ln.challenge, "response": ln.response, "note": ln.note,
-                                           "sensed": ln.condition is not None or sense_key(ln.challenge) is not None}
+                                           "sensed": not ln.manual and (ln.condition is not None or ln.sensor is not None)}
                                           for ln in c.lines]} for c in self.checklists]}
 
 
@@ -231,9 +236,16 @@ def bundled(folder: Path = BUNDLED) -> list[ChecklistSet]:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
         s = data.get("set", {})
         lists = tuple(Checklist(c["id"], c["name"], c["phase"],
-                                tuple(Line(a.lstrip("- ").strip(), b) for a, b in c["items"])) for c in data.get("list", []))
+                                tuple(_bundled_line(item) for item in c["items"])) for c in data.get("list", []))
         out.append(ChecklistSet(s["name"], s["source"], "manufacturer", lists, tuple(s.get("match", ()))))
     return out
+
+
+def _bundled_line(item: list[str] | dict) -> Line:
+    if isinstance(item, dict):
+        return Line(item["challenge"], item["response"], manual=item.get("manual", False))
+    challenge, response = item
+    return Line(challenge.lstrip("- ").strip(), response)
 
 
 # --- finding an aircraft's -------------------------------------------------------------------------------------------
