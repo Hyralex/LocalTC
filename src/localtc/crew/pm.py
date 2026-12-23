@@ -903,10 +903,10 @@ class PilotMonitoring:
         if sure == "low":
             return [self._ask(t, Intent(0, "do", (cmd,), f"Did you want me to {_radio_words(cmd.value, '').lower()}?",
                                         t, t + CONFIRM_S, self._context((cmd,)), uid), "confirm")]
-        if cmd.value == "pushback" and self.engine is not None and not self._online():
+        if cmd.value in ("pushback", "taxi") and self.engine is not None and not self._online():
             from localtc.copilot import CallWords
 
-            if problem := CallWords(self.engine).pushback_problem():
+            if problem := CallWords(self.engine).ground_call_problem(cmd.value):
                 return [self._say(t, problem)]
         if mode == "off":
             # The radio's the captain's, but the captain asked: this one call, made as the radio copilot would.

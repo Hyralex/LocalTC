@@ -236,7 +236,11 @@ def test_dont_touch_keeps_the_copilots_own_hands_off():
 
 
 @pytest.mark.parametrize("has_ground", [False, True])
-def test_requested_pushback_tunes_the_departure_controller_before_calling(has_ground):
+@pytest.mark.parametrize(("captain", "call", "words"), [
+    ("Request pushback and start engine.", "pushback", "request push and start"),
+    ("Request taxi.", "taxi", "ready to taxi"),
+])
+def test_requested_ground_call_tunes_the_departure_controller_before_calling(has_ground, captain, call, words):
     engine = AtcEngine(EngineConfig(origin="RPVP", callsign="KR2601"))
     engine.state.flight.origin = "RPVP"
     engine.state.aircraft = own(on_ground=True, gs_kt=0.0, ias_kt=0.0, com1_mhz=124.85)
@@ -249,8 +253,8 @@ def test_requested_pushback_tunes_the_departure_controller_before_calling(has_gr
     copilot = Copilot(engine, mode="full", delay_s=(1.0, 1.0), deck=deck)
     pm = PilotMonitoring(engine, deck=deck, radio_mode=lambda: "full")
 
-    heard(pm, 1.0, "Request pushback and start engine.")
-    assert "pushback" in deck.wants
+    heard(pm, 1.0, captain)
+    assert call in deck.wants
     actions = copilot.due(1.0) + copilot.due(3.0)
     assert [a.mhz for a in actions if isinstance(a, Tune)] == [station.mhz]
     assert not any(isinstance(a, Say) for a in actions)
@@ -258,17 +262,33 @@ def test_requested_pushback_tunes_the_departure_controller_before_calling(has_gr
     engine.state.comms.tuned = station
     calls = [a.text for a in copilot.due(5.0) if isinstance(a, Say)]
     assert len(calls) == 1
-    assert calls[0].startswith(station.station) and "request push and start" in calls[0]
+    assert calls[0].startswith(station.station) and words in calls[0]
+
+
+def test_requested_taxi_is_a_one_off_tower_call_with_the_radio_copilot_off():
+    engine = AtcEngine(EngineConfig(origin="RPVP", callsign="KR2601"))
+    engine.state.flight.origin = "RPVP"
+    engine.state.aircraft = own(on_ground=True, gs_kt=0.0, ias_kt=0.0, com1_mhz=118.1)
+    engine.state.phase = "PARKED"
+    tower = Facility("tower", "Puerto Princesa Tower", 118.1, "RPVP")
+    engine.facilities = [tower]
+    engine.state.comms.tuned = tower
+    pm = PilotMonitoring(engine, radio_mode=lambda: "off")
+
+    [call] = [event for event in heard(pm, 1.0, "Request taxi.") if isinstance(event, Transcript)]
+    assert call.source == "copilot"
+    assert call.text.startswith(tower.station) and "ready to taxi" in call.text
 
 
 @pytest.mark.parametrize("mode", ["full", "off"])
-def test_requested_pushback_explains_when_no_local_controller_exists(mode):
+@pytest.mark.parametrize("call", ["pushback", "taxi"])
+def test_requested_ground_call_explains_when_no_local_controller_exists(mode, call):
     engine = AtcEngine(EngineConfig(origin="RPVP"))
     engine.state.flight.origin = "RPVP"
     engine.facilities = [Facility("tower", "Other Airport Tower", 118.6, "RPVM")]
     pm = PilotMonitoring(engine, radio_mode=lambda: mode)
-    assert said(heard(pm, 1.0, "Request pushback.")) == [
-        "I can't request pushback. I couldn't find a Ground or Tower frequency for this airport."]
+    assert said(heard(pm, 1.0, f"Request {call}.")) == [
+        f"I can't request {call}. I couldn't find a Ground or Tower frequency for this airport."]
     assert not pm.deck.wants
 
 

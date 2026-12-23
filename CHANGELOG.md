@@ -93,8 +93,8 @@ a new minor version adds features, a patch fixes them.
   were unreliable and could take LocalTC down. The EFB's Charts tab is ChartFox's again.
 
 ### Fixed
-- **Copilot pushback requests:** at airports without a separate Ground frequency, the copilot tunes Tower and makes the
-  requested push and start call. If neither station is available, it explains why it can't make the call.
+- **Ground calls at airports served by Tower:** Tower handles departure taxi and pushback calls where it provides
+  those services. The copilot selects the operating frequency and tells you if it can't make the request.
 - **Delta's callsign in a readback:** with "Readbacks must include the callsign" on, no readback of a Delta flight ever
   passed, by voice, typed or the copilot's ("I still need the readback of callsign"): "Delta" was taken for the letter
   D. A callsign speech-to-text only half got counts too, as it does on a first call.
@@ -248,8 +248,6 @@ a new minor version adds features, a patch fixes them.
 - **A taxi route from every gate:** where the scenery leaves a gate's lane short of the taxiways (gate 74 at Calgary,
   by 29 m), ground said only "runway 35R, taxi to the runway", and LocalTC's own traffic could never leave it. The lane
   is now joined to the nearest taxiway, so you get the whole route.
-- **Pushback from Tower:** at airports such as Puerto Princesa where the departure tower handles the apron, ATC
-  accepts pushback requests and calls back when traffic has cleared.
 - **Nobody stands on your taxiway waiting for you:** one of LocalTC's that found another way round you was still told
   to stop where it was every second, and stood there until you'd taxied through it. It turns off at the junction and
   goes. It's seen coming from 900 m, not 400, and when ground gives you your route, anything that would come down it

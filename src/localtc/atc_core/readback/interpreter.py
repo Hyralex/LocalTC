@@ -104,6 +104,7 @@ class InterpretContext:
     recent: tuple[str, ...] = ()  # the last few exchanges on this frequency, oldest first: 'ATC: "..."', 'Pilot: "..."'
     more: str = ""  # the rest of the flight, for a cloud model only (``LlmRequest.context``)
     tower_pushback: bool = False  # the departure tower also handles pushback
+    tower_taxi: bool = False  # the departure tower also handles taxi clearance
 
 
 @dataclass(frozen=True)

@@ -1525,10 +1525,17 @@ class AtcEngine(VfrMixin, DiversionMixin, ConditionsMixin, HoldsMixin, RoutingMi
             return main
         return None
 
+    def departure_tower_for_ground(self) -> Facility | None:
+        """The departure Tower can handle ground calls when the airport has no Ground station."""
+        st = self.state
+        if not st.flight.origin or self._arriving or (st.aircraft is not None and not st.aircraft.on_ground):
+            return None
+        if self.facility("ground") is not None:
+            return None
+        return self.facility("tower")
+
     def _tower_handles_pushback(self, facility: Facility) -> bool:
-        origin = self.state.flight.origin
-        return facility.controller == "tower" and bool(origin) and facility.airport == origin and not self._arriving \
-            and self.facility("ground") is None and self.facility("clearance") is None
+        return facility == self.departure_tower_for_ground() and self.facility("clearance") is None
 
     def geometry(self, icao: str | None) -> AirportGeometry | None:
         return self.tracker.context_builder.airports.get(icao) if icao else None
@@ -8116,7 +8123,9 @@ class AtcEngine(VfrMixin, DiversionMixin, ConditionsMixin, HoldsMixin, RoutingMi
             station=facility.station, station_role=facility.controller, last_atc=last_atc, confidence=confidence,
             patient=self._patient, cleared_altitude_ft=a.altitude_ft, cleared_heading=a.heading, squawk=a.squawk,
             runway=self._runway_in_use(st.aircraft), traffic=traffic, recent=recent,
-            approach=approach, more=self._more_for_model(facility, t), tower_pushback=self._tower_handles_pushback(facility),
+            approach=approach, more=self._more_for_model(facility, t),
+            tower_pushback=self._tower_handles_pushback(facility),
+            tower_taxi=facility == self.departure_tower_for_ground(),
         )
 
     def _more_for_model(self, facility: Facility, t: float) -> str:

@@ -108,6 +108,35 @@ def test_tower_releases_a_pushback_it_held_for_traffic():
     assert release.controller == "tower" and "pushback" in engine.state.clearances
 
 
+@pytest.mark.parametrize(("other_role", "model_intent"), [
+    (None, None),
+    (None, "other"),
+    ("clearance", "other"),
+    ("ground", "ready_to_taxi"),
+])
+def test_taxi_requested_on_tower_uses_ground_when_present(other_role, model_intent):
+    engine, own = parked_engine(com1=118.1)
+    tower = Facility("tower", "Paine Tower", 118.1, "KPAE")
+    engine.facilities = [tower]
+    if other_role:
+        engine.facilities.append(Facility(other_role, f"Paine {other_role.title()}", 121.8, "KPAE"))
+    engine.state.comms.tuned = tower
+    call = "Paine Tower, N172LT, request taxi"
+    if model_intent:
+        backend = ScriptedBackend({call: {"kind": "request", "intent": model_intent}})
+        engine.interpreter = LlmInterpreter(backend, mode="llm")
+
+    [reply] = [item for item in radio_call(engine, own, 10.0, call) if isinstance(item, AtcTransmission)]
+    assert reply.controller == "tower"
+    if other_role == "ground":
+        assert reply.instruction_id == "common.contact"
+        assert "Paine Ground" in reply.text
+        assert "taxi" not in engine.state.clearances
+    else:
+        assert reply.instruction_id.startswith("ground.taxi_out")
+        assert engine.state.clearances["taxi"].controller == "tower"
+
+
 def test_the_old_settings_are_the_nearest_modes():
     backend = ScriptedBackend()
     assert LlmInterpreter(backend, mode="primary").mode == "llm"  # "the model reads every call"

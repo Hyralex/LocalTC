@@ -616,9 +616,10 @@ class LlmInterpreter:
             result = self._grammar_only(grammar, text, pending, context, reason)
             fallback = f"the model's reading ({answer.note}) gave way to the grammar's {grammar.intent}"
         elif answer is not None and answer.intent == "other" and grammar_knows and grammar.kind == "request" \
-                and grammar.intent == "request_pushback" and context.tower_pushback:
+                and ((grammar.intent == "request_pushback" and context.tower_pushback)
+                     or (grammar.intent == "ready_to_taxi" and context.tower_taxi)):
             result = self._grammar_only(grammar, text, pending, context, reason)
-            fallback = "the model's reading (other) gave way to the grammar's request_pushback"
+            fallback = f"the model's reading (other) gave way to the grammar's {grammar.intent}"
         elif answer is not None and (answer.guessed or answer.corrected) and answer.intent == "other" and grammar_guess                 and not grammar_knows:
             result = replace(grammar, needs_fallback=False)  # the grammar's best reading, unsure as it is, not "unable"
             fallback = "model gave no usable reading; the grammar's reading used, though it wasn't sure"
