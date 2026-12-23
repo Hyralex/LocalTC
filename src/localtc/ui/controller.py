@@ -32,9 +32,11 @@ from localtc.config import (
     Config,
     ConfigError,
     data_dir,
+    flown_network,
     load_config,
     save_settings,
     settings_path,
+    static_traffic_only,
     tidy_settings,
 )
 from localtc.console import PHASES, log_dir
@@ -169,6 +171,11 @@ class AppController:
         self._notes: str | None = None  # this version's CHANGELOG section, read once for "what's new"
         self.traffic_control: dict | None = None  # EXPERIMENTAL traffic control's last status  # show the one-time account suggestion (after the third flight)
         self._task: asyncio.Task | None = None
+        self._chatgpt_signin: asyncio.Task | None = None
+        self._chatgpt_cancel: threading.Event | None = None
+        self._chatgpt_detail = ""
+        self._chatgpt_disconnecting = False
+        self._starting = False  # a flight is being started: not in ``_task`` yet
         self._stop: asyncio.Event | None = None
         self._ticker: asyncio.Task | None = None
         self._own_sent = 0.0
@@ -232,6 +239,10 @@ class AppController:
             (get, "cloud"): self.api_cloud,
             (post, "cloud/key"): self.api_cloud_key,
             (post, "cloud/test"): self.api_cloud_test,
+            (get, "cloud/chatgpt"): self.api_chatgpt_status,
+            (post, "cloud/chatgpt"): self.api_chatgpt_action,
+            (post, "cloud/chatgpt/test"): self.api_chatgpt_test,
+            (post, "cloud/chatgpt/models"): self.api_chatgpt_models,
             (get, "tts"): self.api_tts,
             (post, "models/install"): self.api_install,
             (post, "models/profile"): self.api_profile,
@@ -436,7 +447,7 @@ class AppController:
             "whats_new": self._whats_new(),
             # VATSIM/IVAO beside LocalTC: on, the ATC tab has the choice (Only LocalTC unless changed); what's online.
             "online": {"integration": self.cfg.atc.online_integration, "network": self.cfg.atc.online_network or "local",
-                       **self.online_view},
+                       "own_radio": self.cfg.atc.own_radio, **self.online_view},
         }
 
     def _whats_new(self) -> dict | None:
@@ -576,6 +587,14 @@ class AppController:
             log.debug("Couldn't set the window on top: %s", exc)
 
     def system(self, text: str, level: str = "info") -> None:
+        if level == "warn":
+            # The same warning again: its line counts up ("(12)"), never a line each time, which filled the whole log
+            # with one fault and left no room for the radio.
+            said = next((line for line in reversed(self.radio) if line.get("kind") == "system" and line.get("text") == text), None)
+            if said is not None:
+                said["count"] = said.get("count", 1) + 1
+                self.publish("radio_repeat", {"text": text, "count": said["count"]})
+                return
         self._radio({"kind": "system", "text": text, "level": level, "t": self.live.now() if self.live else None})
 
     def _radio(self, line: dict) -> None:
@@ -592,10 +611,9 @@ class AppController:
         cfg.source.kind = self.source_kind
         if self.plan is not None:
             apply_plan(self.plan, cfg.flight)
-        if online_network(cfg):
-            # VATSIM / IVAO hybrid: the network's aircraft are the traffic (the pilot client puts them in the sim, and
-            # ATC sees them there). LocalTC's real-world flights on top would be a second, different sky.
-            cfg.traffic.enabled = False
+        # VATSIM / IVAO hybrid: the network's aircraft are the traffic (the pilot client puts them in the sim, and
+        # ATC sees them there). LocalTC's real-world flights on top would be a second, different sky: only if asked for.
+        cfg.traffic.enabled = traffic_flown(cfg)
         return cfg
 
     @property
@@ -605,8 +623,18 @@ class AppController:
         return self.cfg.ui.source
 
     async def start(self) -> None:
+        if self._starting:
+            return  # pressed twice: the first is on its way (both got through, and there were two of everything, the
+            # copilot, the traffic, the vehicles, with no way to stop the first)
         if self._task is not None and not self._task.done():
             raise HttpError(409, "a flight is already running")
+        self._starting = True
+        try:
+            await self._start()
+        finally:
+            self._starting = False
+
+    async def _start(self) -> None:
         self.online_view = {}
         if self.source_kind == "live" and next_shift(self.cfg.ui.last_flight_end, self.cfg.atc.shift, time.time()) != self.cfg.atc.shift:
             self.cfg.atc.shift += 1  # back after a break: other controllers on (saved with the flight count)
@@ -632,6 +660,8 @@ class AppController:
             self.system({"msfs": "Connecting to MSFS (2020 or 2024, whichever is running) ...",
                          "xplane": "Connecting to X-Plane 12 ..."}.get(
                 cfg.live.sim, "Connecting to the simulator (MSFS 2020 or 2024, or X-Plane 12: whichever is running) ..."))
+            if traffic_left_out(self.cfg):
+                self.system(NO_TRAFFIC.format(net=self.cfg.atc.online_network.upper()), "warn")
             if cfg.atc.taxi_guide:
                 # A new version of the arrows' package: put in only with the sim closed (put in under a running sim,
                 # it had the old one with its files gone, and showed no arrows all flight). No word of it: the pilot
@@ -725,6 +755,8 @@ class AppController:
             log.debug("EFB start failed", exc_info=True)
 
     async def stop(self) -> None:
+        while self._starting:  # (stopped as it starts: once there's a flight to stop)
+            await asyncio.sleep(0.02)
         if self._stop is not None:
             self._stop.set()
         if self._task is not None:
@@ -739,6 +771,8 @@ class AppController:
                     await asyncio.wait_for(self._task, timeout=10)
 
     async def shutdown(self) -> None:
+        if self._chatgpt_cancel is not None:
+            self._chatgpt_cancel.set()
         with suppress(asyncio.TimeoutError, TimeoutError):
             await asyncio.wait_for(self.pilot.sky_stop(ended=True), timeout=3)  # off Live Flights' map now
         await self.stop()
@@ -1380,7 +1414,8 @@ class AppController:
             live.traffic = start_traffic(cfg, live.engine, live.source, live.bus)
             self._traffic_task = asyncio.ensure_future(live.traffic.run())
         elif live.traffic is not None:
-            await live.traffic.set_on(cfg.traffic.enabled)
+            await live.traffic.set_on(cfg.traffic.enabled, static_only=static_traffic_only(cfg),
+                                      beside_network=bool(flown_network(cfg)))
         if not cfg.traffic.enabled:
             self.traffic_control = {"mode": "off"}
             self.publish("traffic_control", self.traffic_control)
@@ -1448,9 +1483,13 @@ class AppController:
             if crew.model is not None:  # the copilot's model: its use and its checks from the next question
                 crew.model.mode = "off" if cfg.crew.llm == "off" else cfg.crew.mode
                 crew.model.beyond_facts = cfg.crew.beyond_facts
-        hybrid = online_network(cfg)  # with a network, its aircraft are the traffic: LocalTC's never started then
-        if cfg.traffic.enabled != self.cfg.traffic.enabled and self.live is not None and not (cfg.traffic.enabled and hybrid):
-            await self._traffic_on(cfg)
+        # (With a network, its aircraft are the traffic: LocalTC's only with [traffic] with_network.)
+        if self.live is not None and _traffic_scope(cfg) != _traffic_scope(self.cfg):
+            flying = msgspec.convert(msgspec.to_builtins(cfg), Config)
+            flying.traffic.enabled = traffic_flown(cfg)
+            await self._traffic_on(flying)
+        if self.live is not None and traffic_left_out(cfg) and not traffic_left_out(self.cfg):
+            self.system(NO_TRAFFIC.format(net=cfg.atc.online_network.upper()), "warn")
         if cfg.atc.taxi_guide and not self.cfg.atc.taxi_guide:
             from localtc import simpkg
 
@@ -1466,12 +1505,8 @@ class AppController:
                             "sim's next start", "warn")
         if (guide := getattr(self.live, "guide", None) if self.live is not None else None) is not None:
             await guide.set_enabled(cfg.atc.taxi_guide)
-        if self.live is not None and online_network(cfg) != online_network(self.cfg):
-            self.live.set_online_network(online_network(cfg))  # Only LocalTC / VATSIM / IVAO hybrid: at once, in flight
-            if cfg.traffic.enabled:  # LocalTC's traffic off with a network (its aircraft are the traffic), back without
-                flying = msgspec.convert(msgspec.to_builtins(cfg), Config)
-                flying.traffic.enabled = not online_network(cfg)
-                await self._traffic_on(flying)
+        if self.live is not None and flown_network(cfg) != flown_network(self.cfg):
+            self.live.set_online_network(flown_network(cfg))  # Only LocalTC / VATSIM / IVAO hybrid: at once, in flight
         CLIPS.enabled = cfg.ui.replay_audio
         if not CLIPS.enabled:
             CLIPS.clear()
@@ -1563,20 +1598,78 @@ class AppController:
         """The cloud services: which there are, which have a key (never the key itself), and how each is doing in
         this flight."""
         from localtc.app import cloud_keys
+        from localtc.llm.chatgpt_plan import subscription_provider
         from localtc.llm.cloud import CUSTOM, CUSTOM_NAME, PROVIDERS, custom_provider
 
         keys = await asyncio.to_thread(lambda: cloud_keys().all())
         c = self.cfg.cloud
+        chatgpt_provider = subscription_provider(c.chatgpt_model)
         own = custom_provider(c.custom_url, c.custom_models, c.custom_name)
         backend = getattr(getattr(self.live.engine, "phraser", None) or getattr(self.live.engine, "interpreter", None),
                           "backend", None) if self.live is not None else None
         live = backend.status() if getattr(backend, "rich", False) else []
-        return {"providers": [{"id": p.id, "name": p.name, "key": p.key, "has_key": p.id in keys, "signup": p.signup,
+        return {"providers": [{"id": chatgpt_provider.id, "name": chatgpt_provider.name, "subscription": True,
+                               "models": list(chatgpt_provider.models)}]
+                + [{"id": p.id, "name": p.name, "key": p.key, "has_key": p.id in keys, "signup": p.signup,
                                "note": p.note, "models": list(self.cfg.cloud.models.get(p.id) or p.models)} for p in PROVIDERS]
                 + [{"id": CUSTOM, "name": c.custom_name.strip() or CUSTOM_NAME, "key": "optional", "has_key": CUSTOM in keys,
                     "signup": "", "note": "", "models": list(c.custom_models), "custom": True, "url": c.custom_url,
                     "label": c.custom_name, "set_up": own is not None}],
-                "live": live, "via": getattr(backend, "last_via", "") if live else ""}
+                "live": live, "via": getattr(backend, "last_via", "") if live else "",
+                "chatgpt": await self.api_chatgpt_status({})}
+
+    async def api_chatgpt_status(self, args: dict) -> dict:
+        from localtc.llm.chatgpt_plan import connection_status
+
+        if self._chatgpt_disconnecting:
+            state = "disconnecting"
+        elif self._chatgpt_signin is not None and not self._chatgpt_signin.done():
+            state = "cancelling" if self._chatgpt_cancel.is_set() else "signing-in"
+        else:
+            state = await asyncio.to_thread(connection_status)
+        return {"state": state, "detail": self._chatgpt_detail}
+
+    async def _sign_in_chatgpt(self, cancel: threading.Event) -> None:
+        from localtc.llm.chatgpt_plan import sign_in, sign_in_problem
+
+        try:
+            await asyncio.to_thread(sign_in, cancel)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            if not cancel.is_set():
+                self._chatgpt_detail = sign_in_problem(exc)
+        finally:
+            if cancel.is_set():
+                self._chatgpt_detail = "ChatGPT sign-in cancelled."
+
+    async def api_chatgpt_action(self, args: dict) -> dict:
+        from localtc.llm.chatgpt_plan import sign_in_problem, sign_out, supported
+
+        if not supported():
+            raise HttpError(400, "ChatGPT subscription is available on Windows.")
+        action = args.get("action")
+        signing_in = self._chatgpt_signin is not None and not self._chatgpt_signin.done()
+        if action == "cancel":
+            if signing_in:
+                self._chatgpt_cancel.set()
+        elif action in ("sign-in", "disconnect"):
+            if signing_in or self._chatgpt_disconnecting:
+                raise HttpError(409, "A ChatGPT account action is still running.")
+            self._chatgpt_detail = ""
+            if action == "sign-in":
+                self._chatgpt_cancel = threading.Event()
+                self._chatgpt_signin = asyncio.create_task(self._sign_in_chatgpt(self._chatgpt_cancel))
+            else:
+                self._chatgpt_disconnecting = True
+                try:
+                    if not await asyncio.to_thread(sign_out):
+                        self._chatgpt_detail = "Removed from LocalTC. Revoke access in ChatGPT settings."
+                except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+                    self._chatgpt_detail = sign_in_problem(exc)
+                finally:
+                    self._chatgpt_disconnecting = False
+        else:
+            raise HttpError(400, "Choose a valid ChatGPT account action.")
+        return await self.api_chatgpt_status({})
 
     async def api_cloud_key(self, args: dict) -> dict:
         from localtc.app import cloud_keys
@@ -1587,6 +1680,40 @@ class AppController:
             raise HttpError(400, f"unknown service {provider!r}")
         await asyncio.to_thread(cloud_keys().set, provider, str(args.get("key") or ""))
         return await self.api_cloud({})
+
+    async def api_chatgpt_test(self, args: dict) -> dict:
+        from localtc.llm.chatgpt_plan import ChatGPTBackend, Session, sign_in_problem
+        from localtc.llm.cloud import TestResult, check
+
+        config = self.cfg.cloud
+
+        def test_chatgpt():
+            try:
+                session = Session()
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+                return [TestResult("ChatGPT subscription", False, detail=sign_in_problem(exc))]
+            atc, crew = config.chatgpt_atc_effort, config.chatgpt_crew_effort
+            profiles = [("ATC and crew", atc)] if atc == crew else [("ATC", atc), ("Crew", crew)]
+            results = []
+            for label, effort in profiles:
+                backend = ChatGPTBackend(session, effort, model=config.chatgpt_model)
+                result, = check(backend.routes, timeout_s=15.0, backend=backend)
+                results.append(TestResult(f"{label} · {result.route}", result.ok, result.ms, result.detail))
+            return results
+
+        results = await asyncio.to_thread(test_chatgpt)
+        return {"results": [r.__dict__ for r in results]}
+
+    async def api_chatgpt_models(self, args: dict) -> dict:
+        from localtc.llm.chatgpt_plan import Session, available_models, sign_in_problem
+
+        def list_models():
+            return available_models(Session())
+
+        try:
+            return {"models": await asyncio.to_thread(list_models)}
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            raise HttpError(400, sign_in_problem(exc)) from None
 
     async def api_cloud_test(self, args: dict) -> dict:
         """Each service asked once, now: which answer, how fast, and why not."""
@@ -1897,10 +2024,23 @@ class AppController:
 # --- views ----------------------------------------------------------------------------------------------------
 
 
-def online_network(cfg: Config) -> str:
-    """The network a flight is flown beside ("vatsim", "ivao"), or "": LocalTC only (the integration off, or chosen)."""
-    atc = cfg.atc
-    return atc.online_network if atc.online_integration and atc.online_network in ("vatsim", "ivao") else ""
+NO_TRAFFIC = ("LocalTC's traffic is off for this flight: with {net} hybrid the network's aircraft are the traffic. "
+              "For parked aircraft at the gates, or all of LocalTC's: Settings > Traffic > \"With VATSIM or IVAO\".")
+
+
+def traffic_flown(cfg: Config) -> bool:
+    """LocalTC's traffic is in the sim: on, and not left out for a network's."""
+    return cfg.traffic.enabled and (cfg.traffic.with_network != "off" or not flown_network(cfg))
+
+
+def _traffic_scope(cfg: Config) -> tuple[bool, ...]:
+    """What of LocalTC's traffic is flown, to tell when a setting changes it in flight; empty: none of it."""
+    return (static_traffic_only(cfg), bool(flown_network(cfg))) if traffic_flown(cfg) else ()
+
+
+def traffic_left_out(cfg: Config) -> bool:
+    """On in Settings, but left out for the network's aircraft: the pilot is told ("no injected traffic")."""
+    return cfg.traffic.enabled and not traffic_flown(cfg)
 
 
 def airline_iata(callsign: str | None) -> str | None:

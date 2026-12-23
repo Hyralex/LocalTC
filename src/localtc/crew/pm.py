@@ -54,6 +54,7 @@ from localtc.sim_api import (
     AircraftIdentity,
     AircraftSystems,
     AircraftVars,
+    AtcAlert,
     AtcTransmission,
     ConnectionStatus,
     CopilotEvent,
@@ -72,6 +73,8 @@ from localtc.sim_api import (
 
 log = logging.getLogger(__name__)
 
+NO_ANSWER = "Sorry, can't answer that right now."  # the model gave no reply at all (it's said why in the radio log)
+UNANSWERED_TOLD_S = 120.0  # the radio log says why the model didn't answer at most this often
 WHICH_CHECKLIST_S = 30.0  # the words after "Which checklist?" this soon naming one: that one
 CHECK_S = 6.0  # the sim shows a command within this, or it didn't take (an A350's squawk showed after 5 s: "I couldn't set it")
 CONFIRM_S = 10.0  # a question waits this long for its "yes"
@@ -240,6 +243,7 @@ class PilotMonitoring:
         self._raw_systems: AircraftSystems | None = None
         self._watching: tuple[str, ...] = ()
         self._heard_n = 0
+        self._unanswered_t = -1e9  # when the pilot was last told the model didn't answer
         self._last_heard: tuple[float, str] | None = None
         self.utterances: deque[speech_acts.Reading | Any] = deque(maxlen=20)
         self._last_line: CrewSpeech | None = None  # for "say again"
@@ -1155,7 +1159,11 @@ class PilotMonitoring:
                 asked = "?" in text or re.match(r"^\s*(?:[a-z']+[,\s]+){0,2}(?:what|how|where|which|who|do|did|are|is|will|can)\b",
                                                  text.lower())
                 return [*exchanges, self._say(t, "Can't tell that from here." if asked else "Copy.")]
-            return [*exchanges, self._say(t, "Say again?")]  # a command it couldn't make out, or no reply at all
+            if exchanges and exchanges[-1].outcome in ("timeout", "error"):
+                # No reply at all: the words were heard well, so not "Say again?" (with the
+                # cloud's only service down, the copilot said it to every question). Said so, and why.
+                return [*exchanges, *self._unanswered(t, exchanges[-1])]
+            return [*exchanges, self._say(t, "Say again?")]  # a command it couldn't make out
         if reading.command is None:
             return [*exchanges, self._say(t, reading.reply, language=self.model.language)]
         cmd = reading.command
@@ -1170,6 +1178,16 @@ class PilotMonitoring:
         return [*exchanges, self._ask(t, Intent(0, "do", (cmd,), question, t, t + CONFIRM_S, self._context((cmd,)), uid),
                                       "confirm", language=self.model.language if verdict.kind != "confirm" else ""),
                 CrewAction(t=t, action=cmd.action, value=cmd.value, outcome="confirm", detail="read by the language model")]
+
+    def _unanswered(self, t: float, failed) -> list[Any]:
+        """The model gave no reply (too slow, or its service failed): the copilot says it can't answer now, and the
+        pilot is told why in the radio log (once in a while, not at every call)."""
+        out: list[Any] = [self._say(t, NO_ANSWER)]
+        if t - self._unanswered_t >= UNANSWERED_TOLD_S:
+            self._unanswered_t = t
+            why = "it took too long" if failed.outcome == "timeout" else (failed.detail or "its service failed")
+            out.append(AtcAlert(t=t, kind="copilot", detail=f"its language model didn't answer ({why})."))
+        return out
 
     def _do(self, t: float, cmd: Command) -> list[Any]:
         """Do ``cmd`` now: the safety rules once more (things may have changed since it was asked), then the sim."""
@@ -1281,7 +1299,12 @@ class PilotMonitoring:
                 # set. I couldn't set 9,000" said it had and hadn't.
                 text = re.sub(r"[\s,]*(?:initial\s+)?(?:FL\s?\d{2,3}|\d{1,2},\d{3}(?:\s+feet)?|\d{4,5}\s+feet)(?=[\s,.!]|$)", "", text,
                               flags=re.I).strip(" ,.")
+                text = re.sub(r"[\s,]*\binitial$", "", text, flags=re.I).strip(" ,.")  # ("Squawk 6006, initial. I couldn't ...")
                 text = "" if text.lower() in ("set", "") else re.sub(r",\s*set$", " set", text, flags=re.I)
+            elif p.action in ("heading", "speed") and (number := re.search(r"\d+", p.done)) is not None:
+                # "080 set on the heading. I couldn't set heading 080": whatever says it's in goes
+                text = " ".join(s for s in re.split(r"(?<=[.!])\s+", text)
+                                if not re.search(rf"\b0*{int(number.group())}\b", s)).strip(" ,.")
             text = f"{text}." if text and text[-1] not in ".!?" else text
             spoken = ""
         asks = [_ask_pilot(p, p.done.rstrip(".").replace(" set", "")) for p in held.failed

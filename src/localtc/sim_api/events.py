@@ -71,6 +71,9 @@ class OwnshipState(Event, tag="ownship_state"):
     precip_rate_mm: float | None = None  # AMBIENT PRECIP RATE, mm/h
     in_smoke: bool = False
     local_s: float | None = None  # the sim's local time of day where the aircraft is, seconds (0.6; None before)
+    # With LocalTC's own radio (own_radio.py: COM1 above is LocalTC's): the aircraft's real radios, the one it transmits
+    # on first. The network's client is on those. Empty without it (0.6.4).
+    aircraft_mhz: tuple[float, ...] = ()
 
     @property
     def tx_radio(self) -> int:
@@ -80,6 +83,11 @@ class OwnshipState(Event, tag="ownship_state"):
     @property
     def tx_mhz(self) -> float:
         return self.com2_mhz if self.tx_radio == 2 else self.com1_mhz
+
+    @property
+    def network_mhz(self) -> float:
+        """What VATSIM's or IVAO's client is on: the aircraft's own radio, which LocalTC's isn't with [atc] own_radio."""
+        return self.aircraft_mhz[0] if self.aircraft_mhz else self.tx_mhz
 
     def mhz_of(self, radio: int) -> float:
         """A transmission's frequency: COM2 if it was on COM2, otherwise what's selected (a push-to-talk key says 1 for "the radio")."""
@@ -746,6 +754,9 @@ class AtisBroadcast(Event, tag="atis_broadcast"):
     variants: tuple[str, ...] = ()
     locale: str = ""  # the region's English, for the voice
     source: str = ""  # where it's from and how old ("real ATIS 1756Z", "METAR 1753Z", "simulator, observed 2 min ago")
+    # The radio it's heard on: 1 the one transmitting, 2 COM2 listened to while transmitting on COM1. An empty broadcast
+    # (no ``spoken``) on 2: COM2 has left that ATIS, and it's no longer heard.
+    radio: int = 1
 
 
 class RadioChatter(Event, tag="radio_chatter"):
@@ -814,6 +825,15 @@ class AiParkedBySim(Event, tag="ai_parked_by_sim"):
     by_sim: bool = True
 
 
+class AiGround(Event, tag="ai_ground"):
+    """The sim's own ground under one of LocalTC's aircraft coming down to land or rolling on a runway: what it lands
+    on (the airport data's runway height can be tens of feet off it), and how high the model sits on its wheels."""
+
+    object_id: int
+    ground_ft: float
+    rest_ft: float
+
+
 class ModelList(Event, tag="model_list"):
     """The aircraft models and liveries installed (MSFS 2024's EnumerateSimObjectsAndLiveries; MSFS 2020's titles
     from its packages, the livery empty): (title, livery)."""
@@ -863,7 +883,7 @@ class TrafficControlStatus(Event, tag="traffic_control_status"):
 
 
 SimEvent = Union[OwnshipState, AircraftIdentity, TrafficSnapshot, TrafficDetails, SimLifecycle, ConnectionStatus, AirportData,
-                 NearbyAirports, AircraftSystems, ArrivalData, DeparturesData, ApproachesData, TrafficIdentity, AiObjectAssigned, AiParkedBySim, ModelList,
+                 NearbyAirports, AircraftSystems, ArrivalData, DeparturesData, ApproachesData, TrafficIdentity, AiObjectAssigned, AiParkedBySim, AiGround, ModelList,
                  TrafficControlStatus, LocalTrafficFlights, AircraftInputEvents, WeatherReport, PilotReports, AtisReport, AircraftVars, NoticesReport,
                  OpsSnapshot, TerrainGrid, SimFrameRate, OnlineAtc]
 RadioEvent = Union[PttPressed, PttReleased, Transcript, AtcTransmission]
