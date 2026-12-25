@@ -415,10 +415,10 @@ def _cmd_llm_eval(args: argparse.Namespace) -> int:
 
 
 def _transcriber(cfg, model: str | None = None):
-    from localtc.stt.whisper import WhisperTranscriber
+    from localtc.stt.moonshine import create_transcriber
 
     v = cfg.voice
-    return WhisperTranscriber(model or v.model, device=v.device, compute_type=v.compute_type,
+    return create_transcriber(model or v.model, device=v.device, compute_type=v.compute_type,
                               models_dir=v.models_dir or None, beam_size=v.beam_size)
 
 
@@ -475,7 +475,7 @@ def _cmd_voice_test(args: argparse.Namespace) -> int:
         result = transcriber.transcribe(audio, prompt=prompt)
         print(f"  heard: {fixup(result.text)!r}")
         print(f"  {len(audio) / SAMPLE_RATE:.1f} s of speech, transcribed in {result.latency_ms:.0f} ms "
-              f"(+{cfg.voice.tail_ms} ms tail after release), confidence {result.confidence:.2f}\n")
+              f"(+{cfg.voice.tail_ms} ms tail after release), confidence {result.confidence}\n")
 
     try:
         if args.ptt == "keyboard":
@@ -571,12 +571,17 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         print(f"  language model {chosen.llm}, Whisper {chosen.whisper}, voice {chosen.voice}")
         print(f"  saved to {save_settings(cfg, base=load_config(args.config, settings=None))} (change them in the app)")
     ok = True
-    models = args.whisper_model or [choose(cfg.voice.model, cfg.voice.device, cfg.voice.compute_type).model]
+    from localtc.stt.moonshine import MODEL, download as download_moonshine
+
+    models = args.whisper_model or [cfg.voice.model if cfg.voice.model == MODEL else
+                                    choose(cfg.voice.model, cfg.voice.device, cfg.voice.compute_type).model]
     models_dir = Path(cfg.voice.models_dir) if cfg.voice.models_dir else default_models_dir()
     for model in models:
-        print(f"Whisper {model}: downloading to {models_dir} (once) ...")
-        print(f"  ready: {download(model, models_dir)}")
-    choice = choose(cfg.voice.model, cfg.voice.device, cfg.voice.compute_type)
+        print(f"{model}: downloading to {models_dir} (once) ...")
+        path = download_moonshine(models_dir) if model == MODEL else download(model, models_dir)
+        print(f"  ready: {path}")
+    from localtc.stt.moonshine import create_transcriber
+    choice = create_transcriber(cfg.voice.model, device=cfg.voice.device, compute_type=cfg.voice.compute_type).choice
     print(f"Speech-to-text will run on {choice.device.upper()} ({choice.model})")
     try:
         from localtc.tts.voices import download as download_voice

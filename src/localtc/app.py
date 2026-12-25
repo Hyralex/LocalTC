@@ -1462,7 +1462,7 @@ async def start_voice(cfg: Config, bus: EventBus, source: SimSource, recorder, e
     """Microphone, Whisper and the push-to-talk switch for a session."""
     from localtc.stt.audio import AudioCapture
     from localtc.stt.service import VoiceService
-    from localtc.stt.whisper import WhisperTranscriber
+    from localtc.stt.moonshine import MODEL, create_transcriber
 
     from localtc.languages import language, radio_language
     from localtc.models import radio_model, whisper_model
@@ -1472,12 +1472,12 @@ async def start_voice(cfg: Config, bus: EventBus, source: SimSource, recorder, e
     on_radio = radio_language(cfg)  # ATC called in your language answers in it
     multilingual = talked is not None or bool(on_radio)
     memory = card_memory if v.card_check else None
-    transcriber = WhisperTranscriber(radio_model(cfg) if multilingual else v.model, device=v.device,
+    transcriber = create_transcriber(radio_model(cfg) if multilingual else v.model, device=v.device,
                                      compute_type=v.compute_type, models_dir=v.models_dir or None, beam_size=v.beam_size,
                                      card_memory=memory)
     talked_to = transcriber
     if multilingual and whisper_model(cfg) != radio_model(cfg):  # your language: a model of its own
-        talked_to = WhisperTranscriber(whisper_model(cfg), device=v.device, compute_type=v.compute_type,
+        talked_to = create_transcriber(whisper_model(cfg), device=v.device, compute_type=v.compute_type,
                                        models_dir=v.models_dir or None, beam_size=v.beam_size, card_memory=memory)
         log.info("Loading %s ...", talked_to.description, extra=CONSOLE)
         await warm_whisper(talked_to)
@@ -1486,7 +1486,7 @@ async def start_voice(cfg: Config, bus: EventBus, source: SimSource, recorder, e
     log.info("%s ready (%.1f s)", transcriber.description, seconds, extra=CONSOLE)
     if "cuda" in (transcriber.choice.device, talked_to.choice.device):
         whisper_yields_to_sim()
-    if v.device == "cuda" and transcriber.choice.device != "cuda":
+    if v.model != MODEL and v.device == "cuda" and transcriber.choice.device != "cuda":
         # The graphics card picked, and Whisper on the CPU: said why, where the pilot reads it ("the settings say the
         # card, and it settles on the CPU" was all a pilot could tell).
         from localtc.stt.whisper import card_failed, cuda_libraries

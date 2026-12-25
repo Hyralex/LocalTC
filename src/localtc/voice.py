@@ -94,7 +94,7 @@ class Clip:
     audio: Path
     reference: str  # what was recorded: the original transcript (the script, for synthetic recordings)
     heard: str = ""
-    confidence: float = 0.0
+    confidence: float | None = 0.0
     stt_ms: float = 0.0
 
 
@@ -168,7 +168,7 @@ class ClipResult:
     heard: str
     wer: float
     stt_ms: float
-    confidence: float
+    confidence: float | None
     problems: list[str]
 
     @property
@@ -206,7 +206,8 @@ def format_clip_results(results: list[ClipResult]) -> str:
     lines = []
     for r in results:
         mark = "OK  " if r.understood else "MISS"
-        lines.append(f"{mark} {r.stt_ms:5.0f} ms  wer {r.wer:4.0%}  conf {r.confidence:.2f}  {r.case.name}")
+        confidence = f"{r.confidence:.2f}" if r.confidence is not None else "n/a"
+        lines.append(f"{mark} {r.stt_ms:5.0f} ms  wer {r.wer:4.0%}  conf {confidence}  {r.case.name}")
         if r.wer or not r.understood:
             lines.append(f"       said:  {r.case.pilot}")
             lines.append(f"       heard: {r.heard}")

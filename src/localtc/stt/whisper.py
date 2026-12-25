@@ -223,7 +223,7 @@ def _size(model: str) -> int:
 @dataclass(frozen=True)
 class SttResult:
     text: str
-    confidence: float  # 0-1, from the segments' average log-probability
+    confidence: float | None  # 0-1 when available, from the segments' average log-probability
     no_speech: float  # Whisper's probability that there was no speech
     latency_ms: float
     audio_s: float

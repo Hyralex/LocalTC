@@ -374,14 +374,15 @@ class VoiceService:
             if len(redone.split()) >= 1.5 * len(text.split()) and not made_up(redone, audio_s, again.confidence):
                 log.info("Heard only %r in %.1f s of speech: heard again as %r", text, result.audio_s, redone)
                 result, text = again, redone
-        if text and result.confidence < GUESSED_CONFIDENCE and audio_s <= GUESSED_MAX_S:
+        if text and result.confidence is not None and result.confidence < GUESSED_CONFIDENCE and audio_s <= GUESSED_MAX_S:
             log.info("Dropped %r: confidence %.2f on %.1f s of audio, made up from noise", text, result.confidence, audio_s)
             text = ""
         elif text and made_up(text, audio_s, result.confidence):
             log.info("Dropped %r: more words than %.1f s of audio holds, or the same few over and over", text[:80], audio_s)
             text = ""
-        log.info("Heard %r in %.1f s of audio (%.1f s with speech, %.0f ms, confidence %.2f)", text, audio_s,
-                 result.audio_s, result.latency_ms, result.confidence)
+        log.info("Heard %r in %.1f s of audio (%.1f s with speech, %.0f ms, confidence %s)", text, audio_s,
+                 result.audio_s, result.latency_ms,
+                 f"{result.confidence:.2f}" if result.confidence is not None else "unavailable")
         heard = self._heard(text, result.confidence, ref, result.latency_ms)
         if text and CLIPS.enabled:  # what was said, to play again from the radio log
             await asyncio.to_thread(CLIPS.put, clip_id(heard), speech, SAMPLE_RATE)

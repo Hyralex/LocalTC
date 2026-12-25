@@ -48,6 +48,8 @@ LLM_MODELS = (
 DEFAULT_LLM = LLM_MODELS[0].id
 FORMER_LLM = "llama3.2:3b"  # the default before 0.6.1: a pilot who has it is asked once whether to keep it (``model_move``)
 WHISPER_MODELS = (
+    ModelOption("moonshine-medium", "Moonshine Medium Streaming", 261, "fast on CPU", "experimental",
+                "English only. Runs on CPU; aviation recognition may differ from Whisper."),
     ModelOption("tiny.en", "Tiny", 75, "instant", "basic", "Misses numbers more often."),
     ModelOption("base.en", "Base", 145, "fast", "good", "Recommended without an NVIDIA GPU. About 1 s per call.",
                 tested=True),
@@ -179,7 +181,13 @@ def status(cfg) -> list[ModelStatus]:
                                "" if state.reachable else "Ollama isn't running"))
     whisper = whisper_model(cfg)
     models_dir = Path(cfg.voice.models_dir) if cfg.voice.models_dir else default_models_dir()
-    out.append(ModelStatus("whisper", whisper, (model_path(whisper, models_dir) / "model.bin").exists()))
+    from localtc.stt.moonshine import MODEL, installed as moonshine_installed
+
+    def ready(model):
+        return moonshine_installed(models_dir) if model == MODEL else (model_path(model, models_dir) / "model.bin").exists()
+
+    radio = radio_model(cfg)
+    out.append(ModelStatus("whisper", radio if radio == MODEL else whisper, ready(radio) and ready(whisper)))
     voices_dir = Path(cfg.tts.voices_dir) if cfg.tts.voices_dir else None
     out.append(ModelStatus("voice", cfg.tts.voice, voice_installed(cfg.tts.voice, voices_dir)))
     if cfg.tts.enabled and cfg.tts.provider == "library":
@@ -218,7 +226,11 @@ def whisper_model(cfg) -> str:
 
     # The copilot talked to in another language, or ATC in yours: the same size that knows them all (English on the
     # radio still heard by the English model).
-    return model.removesuffix(".en") if language(cfg.crew.language) is not None or radio_language(cfg) else model
+    if language(cfg.crew.language) is not None or radio_language(cfg):
+        from localtc.stt.moonshine import MODEL
+
+        return "base" if model == MODEL else model.removesuffix(".en")
+    return model
 
 
 Progress = Callable[[str, float | None], None]  # (message, fraction 0-1 or None when unknown)
@@ -230,13 +242,16 @@ def install(cfg, kind: str, progress: Progress | None = None) -> bool:
     if kind == "whisper":
         from localtc.stt.whisper import download
 
-        model = whisper_model(cfg)
-        say(f"Downloading Whisper {model} ...", None)
-        download(model, Path(cfg.voice.models_dir) if cfg.voice.models_dir else None)
-        if (radio := radio_model(cfg)) != model:
-            say(f"Downloading Whisper {radio} ...", None)
-            download(radio, Path(cfg.voice.models_dir) if cfg.voice.models_dir else None)
-        say(f"Whisper {model} ready", 1.0)
+        from localtc.stt.moonshine import MODEL, download as download_moonshine
+
+        for model in dict.fromkeys((whisper_model(cfg), radio_model(cfg))):
+            directory = Path(cfg.voice.models_dir) if cfg.voice.models_dir else None
+            say(f"Downloading speech recognition model {model} ...", None)
+            if model == MODEL:
+                download_moonshine(directory, say)
+            else:
+                download(model, directory)
+        say("Speech recognition ready", 1.0)
         return True
     if kind == "voice":
         from localtc.tts.voices import download, voice_path

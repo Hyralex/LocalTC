@@ -1272,7 +1272,7 @@ const Setup = {
   jobs(jobs) {
     if (!$("#dlg-setup").open || this.steps()[this.step]?.[0] !== "computer") return;
     const running = Object.entries(jobs || {}).filter(([, j]) => j.state === "running");
-    const names = { llm: "the language model", whisper: "Whisper", voice: "the voice", voice_lang: "the copilot's voices",
+    const names = { llm: "the language model", whisper: "Speech recognition", voice: "the voice", voice_lang: "the copilot's voices",
       kokoro: "Kokoro", ...COMPONENT_NAMES };
     const el = $("#w-jobs");
     if (el) el.innerHTML = running.length ? running.map(([k, j]) => `<span>${esc(names[k] || k)}</span>: <span>${esc(j.message)}</span>`).join(" · ") : "Done.";
@@ -2351,7 +2351,7 @@ const Settings = {
         <p class="muted small">Speech recognition and the voices. Bigger models hear better but answer more slowly. All run on
           this computer. The language models are in their own section, below.</p>
         ${componentsPart(m)}
-        <div class="row"><label>Speech recognition (Whisper)
+        <div class="row"><label>Speech recognition
           <select id="s-whisper"><option value="auto" ${st.voice.model === "auto" ? "selected" : ""}>Automatic (${esc(m.whisper_model)})</option>${opt(cat.whisper, st.voice.model)}</select>
           <span class="hint">${note(cat.whisper, st.voice.model === "auto" ? m.whisper_model : st.voice.model)}</span></label>
           <label style="flex:0 1 120px">Runs on<select id="s-device">${["auto", "cpu", "cuda"].map((d) => `<option ${st.voice.device === d ? "selected" : ""} value="${d}">${{ auto: "Automatic", cpu: "CPU", cuda: "NVIDIA GPU" }[d]}</option>`).join("")}</select></label>
@@ -3016,7 +3016,7 @@ const Settings = {
         bar.firstElementChild.style.width = j.fraction == null ? "" : `${Math.round(j.fraction * 100)}%`;
       }
       // (Each part its own text, so each is translated: "Whisper" "Ready".)
-      if (j) msg.push(`<span>${esc({ llm: "Language model", whisper: "Whisper", voice: "Voice", voice_lang: "The copilot's voices", kokoro: "The voice library", ...COMPONENT_NAMES }[kind])}</span>: <span>${esc(j.message)}</span>`);
+      if (j) msg.push(`<span>${esc({ llm: "Language model", whisper: "Speech recognition", voice: "Voice", voice_lang: "The copilot's voices", kokoro: "The voice library", ...COMPONENT_NAMES }[kind])}</span>: <span>${esc(j.message)}</span>`);
       const key = j ? `${kind}:${j.state}:${j.message}` : "";
       if (j && j.state !== "running" && !this.seenJobs.has(key)) {
         this.seenJobs.add(key);

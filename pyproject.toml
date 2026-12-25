@@ -14,6 +14,7 @@ dependencies = [
     "msgspec>=0.18",
     # Voice input: speech-to-text, the microphone, and a push-to-talk key that works while the sim has focus.
     "faster-whisper>=1.1",
+    "moonshine-voice==0.1.6",  # optional English engine, CPU only
     "numpy>=1.26",
     "sounddevice>=0.5",
     "pynput>=1.7",
