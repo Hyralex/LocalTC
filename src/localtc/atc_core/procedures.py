@@ -235,7 +235,7 @@ def serves_runway(legs, runway: str, *, any_runway: bool = True) -> bool:
 
 def star_end(legs, runway: str) -> str:
     """The last fix of an arrival's legs to ``runway`` (its runway transition's, else the common part's); ""."""
-    own = [leg for leg in legs if leg.transition.upper().startswith("RW") and _serves((leg,), runway)]
+    own = [leg for leg in legs if leg.transition.upper().startswith("RW") and serves_runway((leg,), runway)]
     named = [leg.fix.upper() for leg in own or [leg for leg in legs if not leg.transition] if leg.fix]
     return named[-1] if named else ""
 
