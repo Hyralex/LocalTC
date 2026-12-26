@@ -64,7 +64,7 @@ class TtsError(Exception):
 
 
 class Provider(Protocol):
-    id: str  # "piper", "kokoro"
+    id: str  # "piper", "kokoro", "kitten"
     name: str
     local: bool  # runs on this PC (nothing leaves it)
 

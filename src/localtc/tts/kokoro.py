@@ -132,6 +132,21 @@ PLACES = {
 PLACE_NAMES = re.compile(r"\b(" + "|".join(PLACES) + r")\b")
 
 
+def correct_places(text: str, phonemes: str, lang: str, tokenizer: Any,
+                   cache: dict[tuple[str, str], str]) -> str:
+    """The aviation place names the English phonemizer reads wrongly."""
+    for place in PLACE_NAMES.findall(text):
+        if (key := (place, lang)) not in cache:
+            cache[key] = tokenizer.phonemize(place, lang).strip()
+        right = PLACES[place]
+        if lang == "en-gb":
+            for us, gb in (("oʊ", "əʊ"), ("æ", "a"), ("ɚ", "ə"), ("ɑːɹ", "ɑː")):
+                right = right.replace(us, gb)
+        if cache[key]:
+            phonemes = phonemes.replace(cache[key], right)
+    return phonemes
+
+
 class KokoroVoices:
     id = "kokoro"
     name = "Kokoro"
@@ -230,16 +245,7 @@ class KokoroVoices:
 
     def _places(self, text: str, phonemes: str, lang: str) -> str:
         """The places its English reads wrong, as they're said (``PLACES``)."""
-        for place in PLACE_NAMES.findall(text):
-            if (key := (place, lang)) not in self._read:
-                self._read[key] = self.engine.tokenizer.phonemize(place, lang).strip()
-            right = PLACES[place]
-            if lang == "en-gb":
-                for us, gb in (("oʊ", "əʊ"), ("æ", "a"), ("ɚ", "ə"), ("ɑːɹ", "ɑː")):
-                    right = right.replace(us, gb)
-            if self._read[key]:
-                phonemes = phonemes.replace(self._read[key], right)
-        return phonemes
+        return correct_places(text, phonemes, lang, self.engine.tokenizer, self._read)
 
     def synthesize(self, text: str, persona: Persona) -> Speech:
         if persona.foreign and not self.foreign_voice(persona):

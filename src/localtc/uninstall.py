@@ -63,6 +63,7 @@ def models(cfg: Config, folder: Path) -> None:
             _remove(path)
     if cfg.tts.voices_dir and (own := Path(cfg.tts.voices_dir)).is_dir():
         _remove(own / "kokoro")
+        _remove(own / "kitten")
         for path in own.iterdir():
             if path.is_file() and VOICE_FILES.fullmatch(path.name):
                 _remove(path)

@@ -232,6 +232,25 @@ at the start whether to download the new ones (`models.voice_update`, the window
 voices on the PC stand in. The voices are fetched by LocalTC itself (`voices.download`: the address quoted, each file
 written beside its place and moved there whole), as piper's own downloader can't ask for "tugão".
 
+## Experimental KittenTTS voices
+
+Select **KittenTTS 2 Mini (experimental)** under Settings > Voices and download its model and regional voice packs.
+The optional `kitten` provider runs the pinned [KittenTTS 2 Mini](https://huggingface.co/KittenML/kitten-tts-2-mini)
+int8 ONNX graph and its Apache-2.0 voice packs on the CPU using the existing ONNX and eSpeak dependencies.
+It preserves LocalTC's regional English accent rules, stable controller identities, voice blends and native speed
+control. Regions without a native Kitten voice pack use an English voice with the regional pronunciation rules.
+Other spoken languages and unavailable Kitten voices fall through to the existing Kokoro and Piper providers.
+Kokoro remains the default, and the experimental accents need listening and intelligibility testing across more ATC lines.
+
+```
+localtc tts kitten
+localtc tts say "Speedbird 12, runway 27L, cleared for takeoff" --provider kitten --locale en-GB
+localtc tts bench --provider kitten --whisper
+localtc tts accents --provider kitten --out accents/
+```
+
+For a persistent selection use `[tts] provider = "kitten"`; `[tts] kitten_threads` controls its CPU thread count.
+
 ## Commands
 
 ```

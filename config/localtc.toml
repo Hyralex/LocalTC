@@ -145,9 +145,10 @@ tail_ms = 250
 
 [tts]                         # ATC talks back; --no-tts for text only
 enabled = true
-provider = "piper"            # piper (quick) | kokoro (more natural, slower; Piper stands in): both on this PC
+provider = "library"          # library (Kokoro) | kitten (KittenTTS 2 Mini), with Piper standing in
 kokoro_model = "fp32"         # fp32 (310 MB) | int8 (88 MB)
 kokoro_threads = 4            # CPU threads Kokoro may use
+kitten_threads = 4            # CPU threads KittenTTS may use
 timeout_s = 20.0              # a provider slower than this for a line hands it to the next
 regional = true               # stations speak their region's English where the provider has it
 voice = "en_US-libritts_r-medium"   # multi-speaker: every controller gets its own voice (localtc setup downloads it)

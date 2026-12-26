@@ -631,7 +631,7 @@ def _tts_chain(cfg, provider: str | None):
     from localtc.tts.voices import download
 
     if provider:
-        cfg.tts.provider = "library" if provider == "kokoro" else cfg.tts.provider
+        cfg.tts.provider = {"kokoro": "library", "kitten": "kitten", "piper": "piper"}[provider]
     piper = None
     if provider in (None, "piper"):
         piper = PiperSynth(download(cfg.tts.voice, Path(cfg.tts.voices_dir) if cfg.tts.voices_dir else None),
@@ -685,6 +685,17 @@ def _cmd_tts_kokoro(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def _cmd_tts_kitten(args: argparse.Namespace) -> int:
+    from localtc.models import install
+
+    cfg = load_config(args.config)
+    ok = install(cfg, "kitten", lambda message, fraction: print(
+        f"\r{message} {'' if fraction is None else f'{fraction * 100:.0f} %'}   ", end="", flush=True))
+    print()
+    print("KittenTTS is ready." if ok else "KittenTTS isn't ready.")
+    return 0 if ok else 1
+
+
 def _cmd_tts_bench(args: argparse.Namespace) -> int:
     """Each provider on the same ATC lines: load time, latency, real-time factor, memory; with --whisper, how well
     Whisper understands it through the radio (the word error rate)."""
@@ -702,7 +713,7 @@ def _cmd_tts_accents(args: argparse.Namespace) -> int:
 
     cfg = load_config(args.config)
     for line in accents(cfg, only=args.accent or None, out=Path(args.out) if args.out else None,
-                        whisper=not args.no_whisper):
+                        whisper=not args.no_whisper, provider=args.provider):
         print(line, flush=True)
     return 0
 
@@ -863,18 +874,21 @@ def build_parser() -> argparse.ArgumentParser:
     tsay.add_argument("--no-effect", action="store_true", help="without the radio effect")
     tsay.add_argument("--out", help="write a WAV file instead of playing it")
     tsay.add_argument("--device", help="output: its number or part of its name (default: [tts] output_device)")
-    tsay.add_argument("--provider", choices=["piper", "kokoro"], help="this voice only (default: [tts] provider)")
+    tsay.add_argument("--provider", choices=["piper", "kokoro", "kitten"], help="this voice only (default: [tts] provider)")
     tsay.add_argument("--locale", help="the station's region, for its accent: en-GB, en-AU, de-DE, ja-JP, es-MX ... (default: none in particular)")
     tsay.set_defaults(func=_cmd_tts_say)
     tkokoro = with_config(tts_sub.add_parser("kokoro", help="download the Kokoro voice model (once, 340 MB)"))
     tkokoro.add_argument("--model", choices=["fp32", "int8"], help="default: [tts] kokoro_model")
     tkokoro.set_defaults(func=_cmd_tts_kokoro)
+    tkitten = with_config(tts_sub.add_parser("kitten", help="download the KittenTTS voice model and packs"))
+    tkitten.set_defaults(func=_cmd_tts_kitten)
     tbench = with_config(tts_sub.add_parser("bench", help="time each voice on the same ATC lines"))
-    tbench.add_argument("--provider", action="append", choices=["piper", "kokoro"],
+    tbench.add_argument("--provider", action="append", choices=["piper", "kokoro", "kitten"],
                         help="only this one (repeatable; default: Piper, and Kokoro when it can speak)")
     tbench.add_argument("--whisper", action="store_true", help="also score how well Whisper understands each, through the radio")
     tbench.set_defaults(func=_cmd_tts_bench)
     taccents = with_config(tts_sub.add_parser("accents", help="each accent of the voice library through the radio"))
+    taccents.add_argument("--provider", choices=["kokoro", "kitten"], help="voice engine to preview")
     taccents.add_argument("--accent", action="append", help="only this one (repeatable: fr, de, ja, latam ...)")
     taccents.add_argument("--out", help="write each to a WAV file in this folder, to listen to")
     taccents.add_argument("--no-whisper", action="store_true", help="don't score them with Whisper")

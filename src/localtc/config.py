@@ -425,11 +425,13 @@ class TtsConfig(_Section):
 
     enabled: bool = True
     # Who speaks: library, the voice library (Kokoro, a 340 MB download), with Piper standing in while it downloads
-    # or when it can't speak a line; with neither, ATC is text. "piper": Piper alone (for tools and tests). The
+    # or when it can't speak a line; with neither, ATC is text. "kitten": KittenTTS before Kokoro and Piper.
+    # "piper": Piper alone (for tools and tests). The
     # copilot talking in a language Kokoro doesn't speak well has Piper's voice of it.
-    provider: Literal["library", "piper"] = "library"
+    provider: Literal["library", "kitten", "piper"] = "library"
     kokoro_model: Literal["fp32", "int8"] = "fp32"  # fp32 310 MB (the quicker on the CPUs tried); int8 88 MB
     kokoro_threads: int = 4  # CPU threads for Kokoro (the sim needs the rest)
+    kitten_threads: int = 4  # CPU threads for KittenTTS
     timeout_s: float = 20.0  # the longest a provider may take for a line before the next is asked (a voice changing
     # mid-flight is worse than a few seconds more: Kokoro once ran out of 8 s beside a busy sim)
     regional: bool = True  # stations speak their region's English (British in the UK, Australian in Australia) where a provider can

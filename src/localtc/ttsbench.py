@@ -37,7 +37,15 @@ def _rss_mb() -> float:
 
         c = Counters()
         c.cb = ctypes.sizeof(c)
-        ok = ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.windll.kernel32.GetCurrentProcess(), ctypes.byref(c), c.cb)
+        process = ctypes.windll.kernel32.GetCurrentProcess
+        process.restype = wintypes.HANDLE
+        memory = ctypes.windll.psapi.GetProcessMemoryInfo
+        memory.argtypes = (wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD)
+        memory.restype = wintypes.BOOL
+        try:
+            ok = memory(process(), ctypes.byref(c), c.cb)
+        except OSError:
+            return 0.0  # some restricted Windows sessions cannot query the process
         return c.WorkingSetSize / 2**20 if ok else 0.0
     import resource
 
@@ -53,7 +61,7 @@ def bench(cfg: Config, *, providers: list[str] | None = None, whisper: bool = Fa
     from localtc.tts.voices import download
 
     t = cfg.tts
-    wanted = providers or ["piper", "kokoro"]
+    wanted = providers or (["piper", "kokoro", "kitten"] if cfg.tts.provider == "kitten" else ["piper", "kokoro"])
     transcriber = None
     if whisper:
         from localtc.stt.whisper import WhisperTranscriber
@@ -72,7 +80,7 @@ def bench(cfg: Config, *, providers: list[str] | None = None, whisper: bool = Fa
                 cfg.tts.provider = "piper"
                 chain = voice_chain(cfg, PiperSynth(download(t.voice, Path(t.voices_dir) if t.voices_dir else None), rate=t.rate))
             else:
-                cfg.tts.provider = "library"  # Kokoro, the voice library's
+                cfg.tts.provider = "kitten" if pid == "kitten" else "library"
                 chain = voice_chain(cfg, None)
         except Exception as exc:  # noqa: BLE001
             yield f"{pid}: can't load ({type(exc).__name__}: {exc})"
@@ -112,7 +120,7 @@ def bench(cfg: Config, *, providers: list[str] | None = None, whisper: bool = Fa
 
 
 def accents(cfg: Config, *, only: list[str] | None = None, out: Path | None = None,
-            whisper: bool = True) -> Iterator[str]:
+            whisper: bool = True, provider: str | None = None) -> Iterator[str]:
     """``localtc tts accents``: each accent of the voice library (a woman's and a man's voice) saying its preview line:
     how well Whisper understands it through the radio (the word error rate; Kokoro's own American about 0.05) and,
     with ``out``, each written to a WAV file there to listen to."""
@@ -120,15 +128,17 @@ def accents(cfg: Config, *, only: list[str] | None = None, out: Path | None = No
     from localtc.dsp.radio import radio_effect, resample
     from localtc.stt.audio import write_wav
     from localtc.tts.accents import ACCENTS
+    from localtc.tts.kitten import voice_pool
     from localtc.tts.library import sample, voices_for
 
-    cfg.tts.provider = "library"
+    chosen = provider or ("kitten" if cfg.tts.provider == "kitten" else "kokoro")
+    cfg.tts.provider = "kitten" if chosen == "kitten" else "library"
     chain = voice_chain(cfg, None)
-    kokoro = chain.providers[0] if chain else None
-    if kokoro is None or (why := kokoro.ready()):
-        yield f"The voice library can't speak: {why if kokoro else 'not configured'}"
+    engine = chain.providers[0] if chain else None
+    if engine is None or (why := engine.ready()):
+        yield f"The voice library can't speak: {why if engine else 'not configured'}"
         return
-    kokoro.load()
+    engine.load()
     transcriber = None
     if whisper:
         from localtc.stt.whisper import WhisperTranscriber
@@ -143,11 +153,12 @@ def accents(cfg: Config, *, only: list[str] | None = None, out: Path | None = No
             continue
         station, locale, line = sample(accent.id)
         for sex in ("F", "M"):
-            for voice in voices_for(accent, sex)[:1]:
-                kokoro.casting.given.clear()
-                kokoro.casting.taken.clear()
+            pool = voice_pool(locale, sex) if chosen == "kitten" else voices_for(accent, sex)
+            for voice in pool[:1]:
+                engine.casting.given.clear()
+                engine.casting.taken.clear()
                 who = persona_for(f"{station} {sex}", "atc", manner="tower", locale=locale, sex=sex, pick=0)
-                speech = kokoro.synthesize(line, who)
+                speech = engine.synthesize(line, who)
                 radio = radio_effect(speech.audio, speech.rate, static=cfg.tts.static, seed=1)
                 row = f"{accent.name:30s} {sex} {voice:22s}"
                 if transcriber is not None:

@@ -1735,7 +1735,7 @@ class AppController:
         language."""
         from localtc.app import voice_chain
         from localtc.languages import language
-        from localtc.tts import kokoro
+        from localtc.tts import kitten, kokoro
         from localtc.tts.voices import installed
 
         t = self.cfg.tts
@@ -1765,10 +1765,12 @@ class AppController:
                                      + kokoro.FILES[kokoro.VOICES_FILE][0]) / 2**20),
                    "accents": [{"id": a.id, "name": a.name} for a in sorted(ACCENTS.values(), key=lambda a: a.name)],
                    "here": _accent_here(self)}
+        kitten_status = {"package": kitten.available(), "installed": kitten.installed(voices_dir or default_voices_dir()),
+                         "size_mb": kitten.SIZE_MB}
         return {"provider": t.provider, "live": live, "providers": chain.status() if chain else [],
                 "text_only": getattr(chain, "text_only", 0), "language": pack, "library": library,
-                "kokoro": library,
-                "jobs": {k: v for k, v in self.jobs.items() if k in ("kokoro", "voice_lang")}}
+                "kokoro": library, "kitten": kitten_status,
+                "jobs": {k: v for k, v in self.jobs.items() if k in ("kitten", "kokoro", "voice_lang")}}
 
     async def api_models(self, args: dict) -> dict:
         hw = await asyncio.to_thread(models.detect_hardware)
@@ -1792,7 +1794,7 @@ class AppController:
     async def api_install(self, args: dict) -> dict:
         kinds = args.get("kinds") or [args.get("kind")]
         for kind in kinds:
-            if kind not in ("llm", "whisper", "voice", "voice_lang", "kokoro", *COMPONENTS):
+            if kind not in ("llm", "whisper", "voice", "voice_lang", "kitten", "kokoro", *COMPONENTS):
                 raise HttpError(400, f"unknown model kind {kind!r}")
             if self.jobs.get(kind, {}).get("state") == "running":
                 continue
@@ -1857,9 +1859,10 @@ class AppController:
                 raise HttpError(400, f"no voices for {args['language']!r}")
             seconds = await asyncio.to_thread(_language_preview, self.cfg, lang, str(args.get("sex") or "F"))
             return {"seconds": seconds}
-        if args.get("provider") in ("kokoro", "library") or args.get("accent"):
+        if args.get("provider") in ("kitten", "kokoro", "library") or args.get("accent"):
             try:
-                seconds = await asyncio.to_thread(_library_preview, self.cfg, str(args.get("accent") or ""))
+                seconds = await asyncio.to_thread(_library_preview, self.cfg, str(args.get("accent") or ""),
+                                                  str(args.get("provider") or self.cfg.tts.provider))
             except Exception as exc:  # noqa: BLE001 - not downloaded, or its package missing: said as it is
                 raise HttpError(409, str(getattr(exc, "detail", "") or exc)) from None
             return {"seconds": seconds}
@@ -2233,7 +2236,7 @@ def _ollama_models(cfg) -> dict:
 # after every change, a volume or the microphone too, and the restart never got past Whisper).
 # Downloaded by themselves at the start when this PC's choices need them (the language model isn't: it's gigabytes,
 # and comes with Ollama, which the pilot installs from Settings or the setup).
-AUTO_KINDS = ("whisper", "voice", "kokoro", "voice_lang")
+AUTO_KINDS = ("whisper", "voice", "kitten", "kokoro", "voice_lang")
 LIVE_SETTINGS = {"mixer": None, "ui": None, "account": None, "tts": {"volume", "output_device"},
                  "voice": {"input_device"}, "crew": {"verbosity", "hands", "repeat_atc", "personality", "beyond_facts"},
                  "llm": {"beyond_facts"}, "traffic": {"enabled"},
@@ -2369,24 +2372,29 @@ def _accent_here(controller) -> str:
     return found.id if found is not None else ""
 
 
-def _library_preview(cfg: Config, accent_id: str = "") -> float:
+def _library_preview(cfg: Config, accent_id: str = "", provider: str = "library") -> float:
     """A controller of ``accent_id``'s region saying a line on the radio, as a flight would hear it. Not downloaded
     yet: Piper says it, in the accent."""
     from localtc.dsp.radio import clean, radio_effect
     from localtc.tts.kokoro import KokoroVoices
     from localtc.tts.library import sample
     from localtc.tts.persona import persona_for
-    from localtc.tts.providers import TtsError
+    from localtc.tts.providers import VoiceChain
     from localtc.tts.voices import default_voices_dir
 
     t = cfg.tts
     station, locale, line = sample(accent_id or "gb")
     who = persona_for(station, "atc", manner="tower", locale=locale)
-    voices = KokoroVoices(Path(t.voices_dir) if t.voices_dir else default_voices_dir(), model=t.kokoro_model,
-                          rate=t.rate, threads=t.kokoro_threads)
-    try:
-        speech = voices.synthesize(line, who)
-    except TtsError:
+    folder = Path(t.voices_dir) if t.voices_dir else default_voices_dir()
+    voices = []
+    if provider == "kitten":
+        from localtc.tts.kitten import KittenVoices
+
+        voices.append(KittenVoices(folder, rate=t.rate, threads=t.kitten_threads))
+    if provider != "piper":
+        voices.append(KokoroVoices(folder, model=t.kokoro_model, rate=t.rate, threads=t.kokoro_threads))
+    speech = VoiceChain(voices, timeout_s=t.timeout_s).speak(line, who) if voices else None
+    if speech is None:
         from localtc.tts.providers import PiperVoices
         from localtc.tts.synth import PiperSynth
         from localtc.tts.voices import download
@@ -2429,16 +2437,21 @@ def _cabin_preview(cfg: Config, who) -> float:
     from localtc.dsp.cabin import chime, pa_effect
     from localtc.dsp.radio import resample
     from localtc.tts.kokoro import KokoroVoices
+    from localtc.tts.kitten import KittenVoices
     from localtc.tts.persona import persona_for
+    from localtc.tts.providers import VoiceChain
     from localtc.tts.voices import default_voices_dir
 
     t = cfg.tts
     persona = persona_for(f"cabin {who.name}", "cabin", sex=who.sex, locale="en-GB" if who.sex == "F" else "en-US")
-    voices = KokoroVoices(Path(t.voices_dir) if t.voices_dir else default_voices_dir(), model=t.kokoro_model,
-                          rate=1.0, threads=t.kokoro_threads)
-    if not voices.ready():
-        speech = voices.synthesize(who.sample, persona)
+    folder = Path(t.voices_dir) if t.voices_dir else default_voices_dir()
+    voices = KokoroVoices(folder, model=t.kokoro_model, rate=1.0, threads=t.kokoro_threads)
+    if t.provider == "kitten":
+        speech = VoiceChain([KittenVoices(folder, rate=t.rate, threads=t.kitten_threads), voices],
+                            timeout_s=t.timeout_s).speak(who.sample, persona)
     else:
+        speech = voices.synthesize(who.sample, persona) if not voices.ready() else None
+    if speech is None:
         from localtc.tts.providers import PiperVoices
         from localtc.tts.synth import PiperSynth
         from localtc.tts.voices import download
@@ -2471,14 +2484,32 @@ def _crew_preview(cfg: Config, sex: str, pick: int, who=None) -> float:
     from localtc.tts.synth import PiperSynth
     from localtc.tts.voices import crew_speaker, download
 
-    voice_file = download(cfg.tts.voice, Path(cfg.tts.voices_dir) if cfg.tts.voices_dir else None)
-    synth = PiperSynth(voice_file, rate=cfg.tts.rate)
     neutral = who is None or who.neutral
     line = "Flaps two. Gear down, three green. Landing checklist complete." if neutral else who.sample
-    speech = synth.synthesize(line, crew_speaker(sex, pick, synth.speakers, cfg.tts.voice),
-                              rate=None if neutral else cfg.tts.rate / who.length,
-                              noise_scale=None if neutral else 0.25 + 0.75 * who.expressive,
-                              noise_w=None if neutral else 0.5 + 0.5 * who.expressive)
+    speech = None
+    if cfg.tts.provider == "kitten":
+        from localtc.app import copilot_locale
+        from localtc.tts.kitten import KittenVoices
+        from localtc.tts.kokoro import KokoroVoices
+        from localtc.tts.persona import persona_for
+        from localtc.tts.providers import VoiceChain
+        from localtc.tts.voices import PILOT_SPEAKER_SALT, default_voices_dir
+
+        t = cfg.tts
+        folder = Path(t.voices_dir) if t.voices_dir else default_voices_dir()
+        locale = copilot_locale(who.locale if who else "", cfg.crew.language) if t.regional else ""
+        persona = persona_for(PILOT_SPEAKER_SALT, "copilot", sex="F" if sex == "female" else "M", pick=pick,
+                              pace=1.0 if neutral else 1 / who.length, locale=locale)
+        neural = [KittenVoices(folder, rate=t.rate, threads=t.kitten_threads),
+                  KokoroVoices(folder, model=t.kokoro_model, rate=t.rate, threads=t.kokoro_threads)]
+        speech = VoiceChain(neural, timeout_s=t.timeout_s).speak(line, persona)
+    if speech is None:
+        voice_file = download(cfg.tts.voice, Path(cfg.tts.voices_dir) if cfg.tts.voices_dir else None)
+        synth = PiperSynth(voice_file, rate=cfg.tts.rate)
+        speech = synth.synthesize(line, crew_speaker(sex, pick, synth.speakers, cfg.tts.voice),
+                                  rate=None if neutral else cfg.tts.rate / who.length,
+                                  noise_scale=None if neutral else 0.25 + 0.75 * who.expressive,
+                                  noise_w=None if neutral else 0.5 + 0.5 * who.expressive)
     player = AudioPlayer(cfg.tts.output_device or None, volume=cfg.tts.volume, mix=cfg.mixer.gains())
     player.play(Clip(intercom_effect(speech.audio, speech.rate), speech.rate, "intercom")).done.wait(timeout=30)
     player.close()

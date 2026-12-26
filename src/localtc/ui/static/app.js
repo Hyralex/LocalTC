@@ -1273,7 +1273,7 @@ const Setup = {
     if (!$("#dlg-setup").open || this.steps()[this.step]?.[0] !== "computer") return;
     const running = Object.entries(jobs || {}).filter(([, j]) => j.state === "running");
     const names = { llm: "the language model", whisper: "Whisper", voice: "the voice", voice_lang: "the copilot's voices",
-      kokoro: "Kokoro", ...COMPONENT_NAMES };
+      kitten: "KittenTTS", kokoro: "Kokoro", ...COMPONENT_NAMES };
     const el = $("#w-jobs");
     if (el) el.innerHTML = running.length ? running.map(([k, j]) => `<span>${esc(names[k] || k)}</span>: <span>${esc(j.message)}</span>`).join(" · ") : "Done.";
     for (const kind of COMPONENT_KINDS) {
@@ -2037,11 +2037,15 @@ const Settings = {
       const speed = p.latency_ms != null ? ` · ${p.latency_ms} ms a line, ${p.rtf}× real time` : "";
       return `<span class="mstatus ok">&#10003; ${p.ok ? `${p.ok} lines` : "ready"}${speed}</span>`;
     };
-    const lib = v.library, kjob = (v.jobs || {}).kokoro, lang = v.language, ljob = (v.jobs || {}).voice_lang;
+    const lib = v.library, kjob = (v.jobs || {}).kokoro, kitten = v.kitten,
+      kittenJob = (v.jobs || {}).kitten, lang = v.language, ljob = (v.jobs || {}).voice_lang;
     const piper = this.statusOf("voice");
     const libState = lib.package ? `<span class="mstatus missing">${esc(lib.package)}</span>`
       : !lib.installed ? `<button class="btn small primary" id="s-kokoro-get" ${kjob?.state === "running" ? "disabled" : ""}>Download (${lib.size_mb} MB)</button>`
       : state("kokoro") || '<span class="mstatus ok">&#10003; Downloaded</span>';
+    const kittenState = kitten.package ? `<span class="mstatus missing">${esc(kitten.package)}</span>`
+      : !kitten.installed ? `<button class="btn small primary" id="s-kitten-get" ${kittenJob?.state === "running" ? "disabled" : ""}>Download (${kitten.size_mb} MB)</button>`
+      : state("kitten") || '<span class="mstatus ok">&#10003; Downloaded</span>';
     this.accent ??= lib.here || "fr";
     // The language's own voices: the copilot speaks with the best of its sex, ATC and the cabin crew with the rest
     // (the voice library's where it speaks the language well, the pack's Piper voices beside them and in their place).
@@ -2053,6 +2057,11 @@ const Settings = {
         <div class="progress" id="p-voice_lang" hidden><div></div></div>`;
     return `<p class="sub-h">Voices</p>
       <div class="voice-list">
+        <label>Voice engine<select id="s-voice-engine"><option value="library" ${v.provider !== "kitten" ? "selected" : ""}>Kokoro</option>
+          <option value="kitten" ${v.provider === "kitten" ? "selected" : ""}>KittenTTS 2 Mini (experimental)</option></select></label>
+        <div class="voice-row"><div><b>KittenTTS 2 Mini</b> <span class="muted small">Local multilingual voice packs with regional English accents and native speech-rate control.</span></div>
+          <div>${kittenState}</div></div>
+        <div class="progress busy" id="p-kitten" hidden><div></div></div>
         <div class="voice-row"><div><b>The LocalTC voice library</b> <span class="muted small">Every controller, the ATIS,
           the other crews and your copilot, each with the accent of where they're from: French in Paris, Japanese in Tokyo,
           Australian in Sydney, an Air France crew French wherever it flies. All on this PC.</span></div>
@@ -2064,7 +2073,8 @@ const Settings = {
       </div>
       <div class="small voices-status">
         ${v.text_only ? `<div class="mstatus missing">${v.text_only} lines this flight had no voice (text only)</div>` : ""}
-        <div class="muted">${lib.installed ? "If the library can't speak a line, a simpler voice (Piper) does; with neither, it's text."
+        <div class="muted">${v.provider === "kitten" ? "KittenTTS speaks regional English, with Kokoro and Piper available as fallbacks."
+          : lib.installed ? "If the library can't speak a line, a simpler voice (Piper) does; with neither, it's text."
           : "Until the library is downloaded, a simpler voice (Piper) speaks, with the same accents."}</div>
         ${piper && !piper.installed ? '<div><span class="mstatus missing">Piper not downloaded</span> <button class="btn small" data-install="voice">Download</button></div>' : ""}
         <div class="progress" id="p-voice" hidden><div></div></div>
@@ -2260,7 +2270,17 @@ const Settings = {
       catch (err) { fail(err); }
       finally { b.disabled = false; }
     }));
-    const ttsRefresh = async (v) => { S.tts = v || await api("tts"); this.render(); };
+    const ttsRefresh = async (v) => {
+      const restart = $("#restart-bar")?.hidden === false;
+      S.tts = v || await api("tts"); this.render();
+      if (restart && $("#restart-bar")) $("#restart-bar").hidden = false;
+    };
+    on("#s-voice-engine", "change", async (e) => {
+      if (await this.save("tts", "provider", e.target.value)) await ttsRefresh();
+    });
+    on("#s-kitten-get", "click", async () => {
+      try { await api("models/install", { kinds: ["kitten"] }); toast("Downloading KittenTTS ..."); } catch (e) { fail(e); }
+    });
     on("#s-kokoro-get", "click", async () => {
       try { await api("models/install", { kinds: ["kokoro"] }); toast("Downloading the voice library ..."); } catch (e) { fail(e); }
     });
@@ -3007,7 +3027,7 @@ const Settings = {
   jobs(jobs) {
     if (!$("#settings-body .card")) return;
     let msg = [];
-    for (const kind of ["llm", "whisper", "voice", "voice_lang", "kokoro", ...COMPONENT_KINDS]) {
+    for (const kind of ["llm", "whisper", "voice", "voice_lang", "kitten", "kokoro", ...COMPONENT_KINDS]) {
       const bar = $(`#p-${kind}`), j = jobs[kind];
       if (!bar) continue;
       bar.hidden = !j || j.state !== "running";
@@ -3016,11 +3036,11 @@ const Settings = {
         bar.firstElementChild.style.width = j.fraction == null ? "" : `${Math.round(j.fraction * 100)}%`;
       }
       // (Each part its own text, so each is translated: "Whisper" "Ready".)
-      if (j) msg.push(`<span>${esc({ llm: "Language model", whisper: "Whisper", voice: "Voice", voice_lang: "The copilot's voices", kokoro: "The voice library", ...COMPONENT_NAMES }[kind])}</span>: <span>${esc(j.message)}</span>`);
+      if (j) msg.push(`<span>${esc({ llm: "Language model", whisper: "Whisper", voice: "Voice", voice_lang: "The copilot's voices", kitten: "KittenTTS", kokoro: "The voice library", ...COMPONENT_NAMES }[kind])}</span>: <span>${esc(j.message)}</span>`);
       const key = j ? `${kind}:${j.state}:${j.message}` : "";
       if (j && j.state !== "running" && !this.seenJobs.has(key)) {
         this.seenJobs.add(key);
-        if (kind === "kokoro") setTimeout(async () => { S.tts = await api("tts").catch(() => S.tts); this.render(); }, 300);
+        if (kind === "kokoro" || kind === "kitten") setTimeout(async () => { S.tts = await api("tts").catch(() => S.tts); this.render(); }, 300);
         else if (S.models) setTimeout(() => this.refreshModels(), 300);
       }
     }

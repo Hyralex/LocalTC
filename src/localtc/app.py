@@ -1260,14 +1260,20 @@ def copilot_locale(personality: str, language_code: str) -> str:
 
 
 def voice_chain(cfg: Config, piper: object | None):
-    """The voices in fallback order: the voice library (Kokoro), then Piper (when loaded)."""
+    """The chosen voice, then Kokoro and Piper (when loaded)."""
     from localtc.tts.providers import PiperVoices, VoiceChain
     from localtc.tts.voices import default_voices_dir
 
     t = cfg.tts
     voices_dir = Path(t.voices_dir) if t.voices_dir else default_voices_dir()
     providers: list = []
-    if t.provider == "library":
+    if t.provider == "kitten":
+        from localtc.tts.kitten import KittenVoices
+
+        kitten = KittenVoices(voices_dir, rate=t.rate, threads=t.kitten_threads)
+        kitten.casting.remember(data_dir() / "kitten_voices_cast.json")
+        providers.append(kitten)
+    if t.provider in ("library", "kitten"):
         from localtc.tts.kokoro import KokoroVoices
 
         kokoro = KokoroVoices(voices_dir, model=t.kokoro_model, rate=t.rate, threads=t.kokoro_threads)
@@ -1298,11 +1304,11 @@ def _warm_language(chain, code: str, sex: str) -> None:
 
 
 def _warm_kokoro(chain) -> None:
-    """Kokoro loaded and run once before the first line (half a second, then each line is quicker)."""
+    """Warm the selected neural voices before the first line."""
     from localtc.tts.persona import persona_for
 
     for p in chain.providers:
-        if p.id == "kokoro" and not p.ready():
+        if p.id in ("kitten", "kokoro") and not p.ready():
             try:
                 p.load()
                 p.synthesize("Radio check.", persona_for("warm up"))
@@ -1310,7 +1316,7 @@ def _warm_kokoro(chain) -> None:
                 p.casting.given.clear()
                 p.casting.taken.clear()
             except Exception as exc:  # noqa: BLE001 - it's skipped, Piper speaks
-                log.warning("Kokoro unavailable (%s): Piper speaks", exc)
+                log.warning("%s unavailable (%s): the next voice speaks", p.name, exc)
 
 
 async def start_tts(cfg: Config, bus: EventBus) -> VoiceOutput | None:

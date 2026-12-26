@@ -182,6 +182,12 @@ def status(cfg) -> list[ModelStatus]:
     out.append(ModelStatus("whisper", whisper, (model_path(whisper, models_dir) / "model.bin").exists()))
     voices_dir = Path(cfg.tts.voices_dir) if cfg.tts.voices_dir else None
     out.append(ModelStatus("voice", cfg.tts.voice, voice_installed(cfg.tts.voice, voices_dir)))
+    if cfg.tts.enabled and cfg.tts.provider == "kitten":
+        from localtc.tts import kitten
+        from localtc.tts.voices import default_voices_dir
+
+        out.append(ModelStatus("kitten", "KittenTTS 2 Mini", kitten.installed(voices_dir or default_voices_dir()),
+                               kitten.available()))
     if cfg.tts.enabled and cfg.tts.provider == "library":
         from localtc.tts import kokoro
         from localtc.tts.voices import default_voices_dir
@@ -260,6 +266,17 @@ def install(cfg, kind: str, progress: Progress | None = None) -> bool:
                                                            (i + f) / len(lang.voices)))
         say(f"The {lang.english} voices are ready", 1.0)
         return all(installed(v, voices_dir) for v in lang.voices)
+    if kind == "kitten":
+        from localtc.tts import kitten
+        from localtc.tts.voices import default_voices_dir
+
+        if why := kitten.available():
+            say(f"KittenTTS can't run: {why}", None)
+            return False
+        voices_dir = Path(cfg.tts.voices_dir) if cfg.tts.voices_dir else default_voices_dir()
+        kitten.download(voices_dir, say)
+        say("KittenTTS is ready", 1.0)
+        return kitten.installed(voices_dir)
     if kind == "kokoro":
         from localtc.tts import kokoro
         from localtc.tts.voices import default_voices_dir
