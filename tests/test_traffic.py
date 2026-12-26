@@ -3,6 +3,8 @@ own airline's model, the gates filled for the hour and kept clear for the user, 
 
 from dataclasses import replace
 
+import msgspec
+
 from localtc.sim_api import (
     AiLights,
     AiObjectAssigned,
@@ -239,6 +241,44 @@ def test_a_parked_one_on_the_gate_atc_gives_the_user_is_taken_away():
     assert RemoveAiAircraft(object_id=taken.object_id) in out and taken.key not in m.planes
 
 
+def test_beside_a_network_only_the_parked_ones_and_one_makes_room_for_its_pilots():
+    """Airports on VATSIM stand empty: the gates filled, nothing of LocalTC's moving, and a pilot of the network
+    taxiing onto a stand finds it free."""
+    m = manager(parked=True, gates="fixed", max_gates=4, parked_fill="fixed", static_only=True, beside_network=True,
+                ground_vehicles=True, replay_departures="on")
+    m.on_feed([flight(), flight("b2", "UAL9", lat=0.0, lon=0.004, ground=True, gs=12.0)], "adsb.lol", NOW)
+    out = []
+    for i in range(12):
+        tick = m.tick(NOW + i * PARKED_EVERY_S)
+        out += tick + assign(m, tick, NOW + i * PARKED_EVERY_S)
+    spawned = of(SpawnAiAircraft, out)
+    assert len(spawned) >= 3 and all(p.mode == "parked" and not p.callsign for p in m.planes.values())
+    plane = next(p for p in m.planes.values() if p.object_id is not None and p.spot[1] < 4)
+    lat, lon = m._spot_latlon(plane.spot)
+    passing = TrafficTarget(object_id=9001, atc_id="BAW1", airline="", flight_number="", atc_model="A320", lat=lat - 0.0006,
+                            lon=lon, alt_ft=100.0, hdg_true=90.0, gs_kt=12.0, on_ground=True)
+    later = NOW + 100
+    m.on_snapshot(TrafficSnapshot(t=1.0, targets=(passing,)))
+    assert not of(RemoveAiAircraft, m.tick(later))  # taxiing past behind it
+    m.on_snapshot(TrafficSnapshot(t=2.0, targets=(msgspec.structs.replace(passing, hdg_true=0.0),)))
+    assert RemoveAiAircraft(object_id=plane.object_id) in m.tick(later + 1)  # turning onto it
+    m.on_snapshot(TrafficSnapshot(t=3.0, targets=()))
+    again = [c for i in range(20) for c in of(SpawnAiAircraft, m.tick(later + 2 + i))]
+    assert all((c.lat, c.lon) != (lat, lon) for c in again)  # and not put back
+    assert m.status(later).note == ""
+
+
+def test_what_flies_beside_a_network_changes_in_flight():
+    m = manager(parked=True, gates="fixed", max_gates=4, parked_fill="fixed")
+    m.on_feed([flight()], "adsb.lol", NOW)
+    assign(m, m.tick(NOW + 1), NOW + 1)
+    ids = {p.object_id for p in m.planes.values() if p.object_id is not None}
+    assert ids and {c.object_id for c in of(RemoveAiAircraft, m.set_scope(True, static_only=True, beside_network=True))} == ids
+    m.tick(NOW + 2)
+    assert m.on and m.planes and all(not p.live for p in m.planes.values())
+    assert m.set_scope(True, static_only=True, beside_network=True) == [] and m.planes  # the same again: nothing touched
+
+
 def test_a_real_departure_coming_to_life_at_a_gate_replaces_the_one_parked_there():
     m = manager(parked=True, gates="auto")
     m.on_own(own(zulu_h=3.0))
@@ -449,26 +489,53 @@ def test_switched_off_everything_of_localtcs_goes_and_the_sims_own_traffic_is_no
     assert m.tick(NOW + 10) == []
 
 
-def test_a_busy_source_is_left_alone_and_the_sources_take_turns():
+def test_a_source_out_of_answers_is_left_alone_for_as_long_as_it_says():
+    """adsb.lol gives 500 a day. Out after two and a half hours, it was asked again every 90 seconds till midnight."""
     import urllib.error
 
-    asked = []
-    clock = [0.0]
+    asked, clock = [], [0.0]
 
     def fetch(url):
         asked.append(url.split("/")[2])
         if "adsb.lol" in url:
-            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {"x-ratelimit-reset": "7145"}, None)
         return {"ac": []}
 
     feed = LiveFeed(fetch, clock=lambda: clock[0])
-    for _ in range(4):
+    for k in range(800):
+        clock[0] = k * 8.0
         assert feed.around(1.0, 2.0, 40) == []
-    assert asked == ["api.adsb.lol", "opendata.adsb.fi", "opendata.adsb.fi", "opendata.adsb.fi", "opendata.adsb.fi"]
-    clock[0] = 200.0  # long after: asked again in its turn
+    assert asked.count("api.adsb.lol") == 1 and asked.count("opendata.adsb.fi") == 800
+    clock[0] = 7200.0
     feed.around(1.0, 2.0, 40)
-    feed.around(1.0, 2.0, 40)
-    assert "api.adsb.lol" in asked[5:]
+    assert asked[-1] == "api.adsb.lol"
+
+
+def test_both_sources_flights_are_shown_and_the_allowance_lasts_the_day(monkeypatch):
+    """Each hears some the other doesn't: together, never one or the other. And a day of it takes less than adsb.lol gives."""
+    from localtc.traffic import feed as module
+
+    clock, left = [0.0], [500]
+
+    def fetch(url):
+        lol = "adsb.lol" in url
+        if lol:
+            left[0] -= 1
+            module._QUOTA["api.adsb.lol"] = left[0], 86400.0 - clock[0]
+        return {"ac": [{"hex": "both", "lat": 1.0, "lon": 2.0, "alt_baro": 3000, "seen_pos": 9 if lol else 1},
+                       {"hex": "lol1" if lol else "fi1", "lat": 1.0, "lon": 2.0, "alt_baro": 3000, "seen_pos": 1}]}
+
+    monkeypatch.setattr(module, "_QUOTA", {})
+    feed = LiveFeed(fetch, clock=lambda: clock[0])
+    assert {f.hex for f in feed.around(1.0, 2.0, 40)} == {"both", "lol1", "fi1"} and feed.source == "adsb.fi + adsb.lol"
+    after_gate = None
+    while clock[0] < 86000.0:
+        clock[0] += 8.0
+        at_airport = clock[0] < 5400.0 or clock[0] > 80000.0  # an hour and a half at the gate, a long cruise, the way in
+        feed.around(1.0, 2.0, 40, eager=at_airport)
+        after_gate = left[0] if after_gate is None and not at_airport else after_gate
+    assert after_gate < 350  # asked often while it counts ...
+    assert left[0] > 0  # ... and never out of it
 
 
 def test_the_sims_own_parked_aircraft_are_noticed():
@@ -784,7 +851,7 @@ def test_on_the_ground_the_airports_own_come_first_and_the_arrivals_keep_a_share
     m.own = own()
     ground = [(0.1, _flight(i, 0.02, ground=True)) for i in range(60)]
     down = [(20.0 + i / 10, _flight(100 + i, 0.4, alt=9000.0, vs=-900.0, gs=250.0)) for i in range(50)]
-    up = [(15.0 + i / 10, _flight(200 + i, 0.3, alt=7000.0, vs=1500.0, gs=220.0)) for i in range(40)]
+    up = [(10.0 + i / 10, _flight(200 + i, 0.3, alt=7000.0, vs=1500.0, gs=220.0)) for i in range(40)]
     far = (30.0, _flight(300, 0.5, ground=True))
     chosen = m._choose(ground + down + up + [far])
     kinds = [k for _, _, k in chosen]
@@ -831,18 +898,26 @@ def test_the_number_follows_the_frame_rate():
 
     run(10.0, 100.0)
     assert m.live_limit == 75  # the sim still loading what it was just given
-    run(10.0, 70.0)
-    assert m.live_limit == 65  # struggling: fewer at once
-    run(25.0, 300.0)
-    assert m.live_limit == 55  # (the window it recovered in still low) then fine: as it is
-    run(60.0, 60.0)
-    assert m.live_limit == 55  # frames to spare, not for long enough yet
-    run(60.0, 60.0)
-    assert m.live_limit == 65
     run(10.0, 1000.0)
-    assert m.live_limit == 20  # never to nothing
+    assert m.live_limit == 75  # struggling: "cut the static aircraft. Not the live ones"
+    run(22.0, 60.0)
+    was = m.live_limit
+    run(22.0, 120.0)
+    assert m.live_limit > was  # 22 is all this sim gives: frames to spare, by its own best
     run(60.0, 5000.0)
     assert m.live_limit == 120  # the most
+
+
+def test_a_dip_while_boarding_doesnt_empty_the_airport_for_good():
+    """Dubai: a sim that gives 28 at its best, down to 8 for some minutes as the boarding started, then 22 for an hour.
+    Cut to 20 real and 10 parked by the dip, and never given any back (35 was asked for): "this seems so deserted"."""
+    m, now = TrafficManager(TrafficSettings()), 0.0
+    m.on = True
+    for fps, seconds in ((27.0, 400.0), (9.0, 240.0), (22.0, 900.0)):
+        for _ in range(int(seconds / 5)):
+            now += 5.0
+            m.on_frame_rate(fps, now)
+    assert m.live_limit >= 75
 
 
 def test_realistic_is_auto_and_its_old_number_goes():
@@ -1201,7 +1276,10 @@ def test_an_arrival_landed_near_the_user_gets_a_copy_parked_by_the_sim_and_taxie
     assert plane.twin_stand == 2 and (GATES[2].lat, GATES[2].lon) in m._taken("KTST")
     mirrored = m._mirrored([AiTrack(object_id=plane.object_id, lat=0.0, lon=0.011)])
     assert [c.object_id for c in mirrored] == [plane.object_id, 777]  # the two shown as one
+    assert mirrored[0].sunk_ft == 0.0 and mirrored[1].sunk_ft > 100 and teleport.sunk_ft > 100  # ... the copy out of sight
     first = plane.object_id
+    assert m._twins_due(NOW + 2 + TWIN_LOAD_S) == []  # not at 120 knots, one seen beside the other ("a duplicate Swiss")
+    plane.local.gs_kt = 20.0
     out = m._twins_due(NOW + 2 + TWIN_LOAD_S)
     assert out == [RemoveAiAircraft(object_id=first)] and plane.object_id == 777 and plane.jetway
     assert m.by_object[777] is plane and first not in m.by_object

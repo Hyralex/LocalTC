@@ -413,7 +413,7 @@ def test_the_fuel_predictions_stop_when_the_captain_says_theyre_off():
 # --- the model -------------------------------------------------------------------------------------------------------
 
 
-def test_a_slow_model_gets_say_again_not_a_guess():
+def test_a_slow_model_gets_no_guess_and_isnt_say_again():
     class Slow(FakeBackend):
         def complete(self, request, *, timeout_s):
             from localtc.atc_core.llm.backend import LlmReply
@@ -422,7 +422,8 @@ def test_a_slow_model_gets_say_again_not_a_guess():
     pm = started()
     pm.model = CrewModel(Slow("{}"), mode="llm")
     out = heard(pm, 1.0, "do you reckon they'll give us a shortcut")
-    assert said(out) == ["Say again?"] and not sent(out)
+    # (the pilot was heard: "say again?" would have them repeat what the model won't answer either)
+    assert said(out) == ["Sorry, can't answer that right now."] and not sent(out)
 
 
 def test_a_model_command_waits_for_yes_and_a_changed_phase_cancels_it():
@@ -484,3 +485,18 @@ def test_every_utterance_is_kept_with_who_whom_and_the_moment():
     assert dict(mine.snapshot)["altitude"] == 5000 and mine.id
     assert [(u.source, u.recipient) for u in kept if u.recipient == "com1"] == [("pilot", "com1"), ("atc", "com1")]
     assert any(u.source == "copilot" and u.recipient == "intercom" for u in kept)  # its answer too
+
+
+def test_the_pilot_turning_the_knob_is_no_failure_of_the_copilots():
+    """ "I couldn't set 10,000. Can you set it?" while the pilot was dialling it down through 9,200, 8,900, 8,000."""
+    pm = PilotMonitoring(FakeEngine(), profiles=PROFILES)
+    pm.observe(AircraftIdentity(t=0.0, title="Generic Jet", atc_model="GJET"))
+    pm.observe(own(0.5, on_ground=False, alt_agl_ft=9000, alt_indicated_ft=9000))
+    pm.observe(AircraftSystems(t=0.5, flaps_positions=4, ap_altitude_sel=36000))
+    out = heard(pm, 1.0, "altitude 10000")
+    for n, shown in enumerate((9900, 9200, 8900, 8000, 7900)):
+        out += pm.observe(AircraftSystems(t=1.5 + n, flaps_positions=4, ap_altitude_sel=shown))
+        out += pm.observe(own(1.6 + n, on_ground=False, alt_agl_ft=9000, alt_indicated_ft=9000))
+    out += pm.observe(own(2.0 + CHECK_S, on_ground=False, alt_agl_ft=9000, alt_indicated_ft=9000))
+    assert not [w for w in said(out) if "couldn't" in w]
+    assert "altitude" not in pm._failures
