@@ -32,6 +32,16 @@ def test_do_the_call_is_the_call_the_words_name_or_the_next_one():
     assert speech_acts.read("Can you do the call? On ground.", 0.9).commands == (Command("radio", "next"),)
 
 
+@pytest.mark.parametrize(("words", "call"), [
+    ("Can you request for a pushback and start?", "pushback"),
+    ("Can you request for taxi, please?", "taxi"),
+    ("Can you request for IFR clearance, please?", "clearance"),
+])
+def test_request_for_a_radio_call(words, call):
+    reading = speech_acts.read(words, 0.936)
+    assert reading.act == "command" and reading.commands == (Command("radio", call),)
+
+
 def test_with_the_radio_the_captains_an_asked_for_call_is_made_once():
     """"Can you do the call? On ground": the radio copilot was off, so it was "your radios" (and the model made up a
     radio call on the intercom). Asked, it makes this one call, tuned to ground first."""

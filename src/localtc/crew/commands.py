@@ -55,7 +55,7 @@ STATUS = ("status report", "status update", "give me a status", "how are we doin
           "how is it going", "status")
 SAY_AGAIN = re.compile(r"^(?:\w+,?\s+)?(?:say again|what did you say|come again|repeat that|pardon|sorry\?|what was that)\b")
 # Calls the pilot asks the copilot to make on the radio: "request pushback", "get us taxi", "ask for the clearance".
-RADIO_ASK = r"(?:request|get us|get|ask for|call for|call (?:them )?for|ask (?:ground|tower|them) for)"
+RADIO_ASK = r"(?:request(?: for)?|get us|get|ask for|call for|call (?:them )?for|ask (?:ground|tower|them) for)"
 RADIO_REQUESTS = (
     (re.compile(rf"\b{RADIO_ASK} (?:a |the |our )?(?:push ?back|push and start|push|start ?up|startup)\b"), "pushback"),
     (re.compile(rf"\b{RADIO_ASK} (?:a |the |our )?taxi\b|\bcall (?:for )?taxi\b"), "taxi"),
