@@ -147,7 +147,7 @@ class CallWords:
         if facility is not None:
             return facility
         if call == "clearance":
-            return engine.facility("ground")
+            return engine.facility("ground") or engine.departure_tower_for_ground()
         if call == "pushback":
             tower = engine.departure_tower_for_ground()
             if tower is not None:
@@ -157,9 +157,14 @@ class CallWords:
         return None
 
     def ground_call_problem(self, call: str) -> str | None:
-        if call in self.engine.state.clearances:
+        if call == "clearance":
+            if "ifr" in self.engine.state.clearances:
+                return "We already have IFR clearance."
+            if self.station_for(call) is None:
+                return "I can't request IFR clearance. I couldn't find a Clearance Delivery, Ground or Tower frequency for this airport."
+        elif call in self.engine.state.clearances:
             return f"We already have {call} clearance."
-        if self.station_for(call) is None:
+        elif self.station_for(call) is None:
             return f"I can't request {call}. I couldn't find a Ground or Tower frequency for this airport."
         return None
 
@@ -615,7 +620,7 @@ class Copilot(CallWords):
                 self._call_once("ifr", engine.facility("clearance"), t, self._ifr_request)
         elif phase == "PARKED" and not self._vfr() and "ifr" not in st.clearances and st.flight.destination:
             if st.flight.origin:  # (not knowing where it is yet, it called the destination's Clearance for its clearance)
-                self._call_once("ifr", engine.facility("clearance"), t, self._ifr_request)
+                self._call_once("ifr", self.station_for("clearance"), t, self._ifr_request)
         elif phase == "PARKED" and self._departure_cleared() and "taxi" not in st.clearances:
             # At a gate: push and start first, and only once the crew is ready (the beacon on, or asked for on the
             # intercom). It called "ready to taxi" straight after the clearance, at the gate, not pushed back.
@@ -739,8 +744,10 @@ class Copilot(CallWords):
             return None
         engine, st = self.engine, self.engine.state
         if self.deck.take_want("clearance", t) and "ifr" not in st.clearances:
+            if problem := self.ground_call_problem("clearance"):
+                return Aside(t, problem)
             self._done.discard("ifr")
-            self._call_once("ifr", engine.facility("clearance"), t, self._ifr_request)
+            self._call_once("ifr", self.station_for("clearance"), t, self._ifr_request)
         elif self.deck.take_want("pushback", t):
             if problem := self.ground_call_problem("pushback"):
                 return Aside(t, problem)

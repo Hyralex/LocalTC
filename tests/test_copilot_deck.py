@@ -265,7 +265,11 @@ def test_requested_ground_call_tunes_the_departure_controller_before_calling(has
     assert calls[0].startswith(station.station) and words in calls[0]
 
 
-def test_requested_taxi_is_a_one_off_tower_call_with_the_radio_copilot_off():
+@pytest.mark.parametrize(("captain", "words"), [
+    ("Request taxi.", "ready to taxi"),
+    ("Request IFR clearance.", "ready to copy"),
+])
+def test_requested_ground_call_is_a_one_off_tower_call_with_the_radio_copilot_off(captain, words):
     engine = AtcEngine(EngineConfig(origin="RPVP", callsign="KR2601"))
     engine.state.flight.origin = "RPVP"
     engine.state.aircraft = own(on_ground=True, gs_kt=0.0, ias_kt=0.0, com1_mhz=118.1)
@@ -275,9 +279,38 @@ def test_requested_taxi_is_a_one_off_tower_call_with_the_radio_copilot_off():
     engine.state.comms.tuned = tower
     pm = PilotMonitoring(engine, radio_mode=lambda: "off")
 
-    [call] = [event for event in heard(pm, 1.0, "Request taxi.") if isinstance(event, Transcript)]
+    [call] = [event for event in heard(pm, 1.0, captain) if isinstance(event, Transcript)]
     assert call.source == "copilot"
-    assert call.text.startswith(tower.station) and "ready to taxi" in call.text
+    assert call.text.startswith(tower.station) and words in call.text
+
+
+@pytest.mark.parametrize("mode", ["full", "assist", "automatic"])
+@pytest.mark.parametrize("available", ["clearance", "ground", "tower"])
+def test_ifr_clearance_uses_the_departure_controller_available(mode, available):
+    engine = AtcEngine(EngineConfig(origin="RPVP", destination="RPVM", callsign="KR2601"))
+    engine.state.flight.origin = "RPVP"
+    engine.state.flight.destination = "RPVM"
+    engine.state.aircraft = own(on_ground=True, gs_kt=0.0, ias_kt=0.0, com1_mhz=124.85)
+    engine.state.phase = "PARKED"
+    stations = [Facility("clearance", "Puerto Princesa Clearance", 125.1, "RPVP"),
+                Facility("ground", "Puerto Princesa Ground", 121.8, "RPVP"),
+                Facility("tower", "Puerto Princesa Tower", 118.1, "RPVP")]
+    station = next(f for f in stations if f.controller == available)
+    engine.facilities = stations[stations.index(station):] + [Facility("clearance", "Cebu Clearance", 126.1, "RPVM")]
+    deck = FlightDeck()
+    radio_mode = "full" if mode == "automatic" else mode
+    copilot = Copilot(engine, mode=radio_mode, delay_s=(1.0, 1.0), deck=deck)
+    if mode != "automatic":
+        pm = PilotMonitoring(engine, deck=deck, radio_mode=lambda: radio_mode)
+        heard(pm, 1.0, "Can you ask for IFR clearance, please?")
+        assert "clearance" in deck.wants
+
+    actions = copilot.due(1.0) + copilot.due(3.0)
+    assert [a.mhz for a in actions if isinstance(a, Tune)] == [station.mhz]
+    assert not any(isinstance(a, Say) for a in actions)
+    engine.state.comms.tuned = station
+    [call] = [a.text for a in copilot.due(5.0) if isinstance(a, Say)]
+    assert call.startswith(station.station) and "IFR to" in call and "ready to copy" in call
 
 
 @pytest.mark.parametrize("mode", ["full", "off"])
@@ -289,6 +322,18 @@ def test_requested_ground_call_explains_when_no_local_controller_exists(mode, ca
     pm = PilotMonitoring(engine, radio_mode=lambda: mode)
     assert said(heard(pm, 1.0, f"Request {call}.")) == [
         f"I can't request {call}. I couldn't find a Ground or Tower frequency for this airport."]
+    assert not pm.deck.wants
+
+
+@pytest.mark.parametrize("mode", ["full", "off"])
+def test_requested_ifr_clearance_explains_when_no_local_controller_exists(mode):
+    engine = AtcEngine(EngineConfig(origin="RPVP", destination="RPVM"))
+    engine.state.flight.origin = "RPVP"
+    engine.facilities = [Facility("clearance", "Cebu Clearance", 126.1, "RPVM"),
+                         Facility("tower", "Cebu Tower", 118.6, "RPVM")]
+    pm = PilotMonitoring(engine, radio_mode=lambda: mode)
+    assert said(heard(pm, 1.0, "Request IFR clearance.")) == [
+        "I can't request IFR clearance. I couldn't find a Clearance Delivery, Ground or Tower frequency for this airport."]
     assert not pm.deck.wants
 
 

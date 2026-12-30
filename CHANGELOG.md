@@ -104,8 +104,8 @@ a new minor version adds features, a patch fixes them.
   were unreliable and could take LocalTC down. The EFB's Charts tab is ChartFox's again.
 
 ### Fixed
-- **Ground calls at airports served by Tower:** Tower handles departure taxi and pushback calls where it provides
-  those services. The copilot selects the operating frequency and tells you if it can't make the request.
+- **Ground calls at airports served by Tower:** Tower handles IFR clearance, departure taxi and pushback calls where it
+  provides those services. The copilot selects the operating frequency and tells you if it can't make the request.
 - **The approach you ask for by its letter:** "can we get the RNAV Zulu" got the RNAV Yankee. Without asking, ATC now
   picks the one your filed arrival leads onto, so it can be flown straight from the arrival; and an RNAV (RNP) approach
   comes after an RNAV (GPS) one with a glidepath. Asked for the approach you're cleared for already, ATC says so

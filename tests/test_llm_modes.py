@@ -19,6 +19,7 @@ from localtc.atc_core.readback import GrammarInterpreter, InterpretContext
 from localtc.atc_core.readback.normalize import normalize
 from localtc.atc_core.values import Callsign
 from localtc.config import load_config
+from localtc.copilot import CallWords
 from localtc.sim_api import AtcAlert, AtcDecision, AtcTransmission, LlmExchange, TrafficSnapshot, Transcript
 
 MODES = ("off", "scripted", "semi", "mostly_llm", "llm")
@@ -135,6 +136,23 @@ def test_taxi_requested_on_tower_uses_ground_when_present(other_role, model_inte
     else:
         assert reply.instruction_id.startswith("ground.taxi_out")
         assert engine.state.clearances["taxi"].controller == "tower"
+
+
+@pytest.mark.parametrize("use_model", [False, True])
+def test_copilot_ifr_request_is_cleared_by_tower_without_delivery_or_ground(use_model):
+    engine, own = parked_engine(com1=118.1, destination="KBFI", cruise_ft=5000)
+    tower = Facility("tower", "Paine Tower", 118.1, "KPAE")
+    engine.facilities = [tower, *(f for f in engine.facilities if f.controller in ("departure", "center"))]
+    engine.state.comms.tuned = tower
+    station, words = CallWords(engine).asked("clearance")
+    assert station == tower
+    if use_model:
+        backend = ScriptedBackend({words: {"kind": "request", "intent": "request_ifr_clearance"}})
+        engine.interpreter = LlmInterpreter(backend, mode="llm")
+
+    [reply] = [item for item in radio_call(engine, own, 10.0, words) if isinstance(item, AtcTransmission)]
+    assert reply.controller == "tower" and reply.instruction_id == "clearance.ifr_at_cruise"
+    assert engine.state.clearances["ifr"].controller == "tower"
 
 
 def test_the_old_settings_are_the_nearest_modes():
