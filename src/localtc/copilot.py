@@ -141,10 +141,31 @@ class CallWords:
     def __init__(self, engine: AtcEngine) -> None:
         self.engine = engine
 
+    def station_for(self, call: str) -> Facility | None:
+        engine = self.engine
+        facility = engine.facility(self.CONTROLLERS.get(call, ""))
+        if facility is not None:
+            return facility
+        if call == "clearance":
+            return engine.facility("ground")
+        if call == "pushback":
+            tower = engine.departure_tower_for_ground()
+            if tower is not None:
+                return engine.facility("clearance") or tower
+        if call == "taxi":
+            return engine.departure_tower_for_ground()
+        return None
+
+    def ground_call_problem(self, call: str) -> str | None:
+        if call in self.engine.state.clearances:
+            return f"We already have {call} clearance."
+        if self.station_for(call) is None:
+            return f"I can't request {call}. I couldn't find a Ground or Tower frequency for this airport."
+        return None
+
     def asked(self, call: str) -> tuple[Facility, str] | None:
         """``call``'s station and words; None where there's nobody to make it to."""
-        engine = self.engine
-        f = engine.facility(self.CONTROLLERS.get(call, "")) or (engine.facility("ground") if call == "clearance" else None)
+        f = self.station_for(call)
         if f is None:
             return None
         if call == "pushback":
@@ -391,8 +412,8 @@ class Copilot(CallWords):
             self._established_handoff(t)
         if not self._queue:
             self._catch_up(t)
-        if not self._queue:
-            self._asked(t)  # what the captain asked for on the intercom
+        if not self._queue and (aside := self._asked(t)) is not None:
+            out.append(aside)  # a requested call couldn't be made
         if not self._queue and self.mode == "full":
             self._initiate(t)
         out += self._unanswered(t)
@@ -616,28 +637,28 @@ class Copilot(CallWords):
                 # after a moment to settle in.)
                 if (self._lights_known and self._beacon and self._engines is not None and self._engines > 0) \
                         or (not self._lights_known and t - self._started_t >= VFR_SETTLE_S) or self.deck.take_want("taxi", t):
-                    self._call_once("taxi", engine.facility("ground"), t, self._taxi_request)
+                    self._call_once("taxi", self.station_for("taxi"), t, self._taxi_request)
             elif self._needs_pushback() and "pushback" not in st.clearances and not pushed:
                 if ready or self._beacon or self.deck.take_want("pushback", t):
-                    self._call_once("pushback", engine.facility("ground"), t, self._pushback_request)
+                    self._call_once("pushback", self.station_for("pushback"), t, self._pushback_request)
             elif push_pending:
                 # (The captain's own word: as asked. The engines going a while with the push never seen: the sim
                 # didn't show one, as at Montreal's W5.)
                 if self.deck.take_want("taxi", t) or (self._engines and self._engines_on_t is not None
                                                       and t - self._engines_on_t >= STARTED_AT_GATE_S):
-                    self._call_once("taxi", engine.facility("ground"), t, self._taxi_request)
+                    self._call_once("taxi", self.station_for("taxi"), t, self._taxi_request)
             elif (wanted := self.deck.take_want("taxi", t)) or not (self._needs_pushback() and not pushed) \
                     or (self._engines and self._engines_on_t is not None and t - self._engines_on_t >= STARTED_AT_GATE_S) \
                     or not self._lights_known:  # (nothing to tell a push by: as before)
                 # (The push approved and not yet pushed: the taxi after it, unless asked for. Montreal got "ready to
                 # taxi" with the tug still coming.)
                 if wanted or ready or self._taxi_light or (self._beacon and not self._needs_pushback()):
-                    self._call_once("taxi", engine.facility("ground"), t, self._taxi_request)
+                    self._call_once("taxi", self.station_for("taxi"), t, self._taxi_request)
         elif (phase == "TAXI_OUT" or (phase == "PUSHBACK" and "pushback" not in st.clearances)) and self._departure_cleared() \
                 and "taxi" not in st.clearances:
             # Moving already without a taxi clearance (pushed on the captain's own word): the crew is ready. Being
             # pushed with the push approved is no time to ask for taxi: after it.
-            self._call_once("taxi", engine.facility("ground"), t, self._taxi_request)
+            self._call_once("taxi", self.station_for("taxi"), t, self._taxi_request)
         elif phase == "RUNWAY_HOLD" and not ({"takeoff", "line_up"} & st.clearances.keys()):
             if tuned is not None and tuned.controller == "ground" and engine.facility("tower") is not None:
                 return  # ground hands off to tower on its own at the hold short line
@@ -711,21 +732,25 @@ class Copilot(CallWords):
             return "right" if across > 0 else "left"
         return None
 
-    def _asked(self, t: float) -> None:
+    def _asked(self, t: float) -> Aside | None:
         """Calls the captain asked for on the intercom ("request pushback", "get us taxi", "going around"): made now,
         whatever the mode (in assist too: the captain asked), each once."""
         if self.mode == "off":
-            return
+            return None
         engine, st = self.engine, self.engine.state
         if self.deck.take_want("clearance", t) and "ifr" not in st.clearances:
             self._done.discard("ifr")
             self._call_once("ifr", engine.facility("clearance"), t, self._ifr_request)
-        elif self.deck.take_want("pushback", t) and "pushback" not in st.clearances:
+        elif self.deck.take_want("pushback", t):
+            if problem := self.ground_call_problem("pushback"):
+                return Aside(t, problem)
             self._done.discard("pushback")
-            self._call_once("pushback", engine.facility("ground"), t, self._pushback_request)
-        elif self.deck.take_want("taxi", t) and "taxi" not in st.clearances:
+            self._call_once("pushback", self.station_for("pushback"), t, self._pushback_request)
+        elif self.deck.take_want("taxi", t):
+            if problem := self.ground_call_problem("taxi"):
+                return Aside(t, problem)
             self._done.discard("taxi")
-            self._call_once("taxi", engine.facility("ground"), t, self._taxi_request)
+            self._call_once("taxi", self.station_for("taxi"), t, self._taxi_request)
         elif self.deck.take_want("departure", t) and not ({"takeoff", "line_up"} & st.clearances.keys()):
             self._done.discard("departure")
             self._ready_said_t = -math.inf  # (the captain's asked: said again)
@@ -739,6 +764,7 @@ class Copilot(CallWords):
                     said = "Mayday, mayday, mayday" if word == "mayday" else "Pan-pan, pan-pan, pan-pan"
                     self._push("say", t, text=self._own(word, st.comms.tuned) or
                                f"{said}, {st.comms.tuned.station}, {self._callsign()}, declaring an emergency", pause=0.5)
+        return None
 
     def _needs_pushback(self) -> bool:
         """Parked at a gate (nose in): the way out is a pushback, not a taxi."""
